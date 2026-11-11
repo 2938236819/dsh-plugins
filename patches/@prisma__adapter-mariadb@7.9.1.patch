@@ -2,16 +2,15 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 index e292810f594bb8a66a7f33c3e7c524781e9281fc..2e2276a3a58a08b5d15acb348783f47b3004421e 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -125,16 +125,29 @@ var typeCast = (field, next) => {
+@@ -125,16 +125,28 @@ var typeCast = (field, next) => {
    }
    return next();
  };
 -function formatDateTime(date) {
 +function __tzOffsetMs() {
-+  try {
-+    const tz = globalThis.__DSH_STORAGE_TZ_OFFSET_MIN__;
-+    return typeof tz === "number" ? tz * 60 * 1000 : 0;
-+  } catch { return 0; }
++  // Neutralized (2026-11-11): the driver already serializes DATETIME args in
++  // its configured timezone, so shifting here double-applied +08:00. Keep 0.
++  return 0;
 +}
 +function __shifted(date) {
 +  const off = __tzOffsetMs();

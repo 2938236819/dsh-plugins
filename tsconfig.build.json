@@ -5,5 +5,5 @@
     "outDir": "lib",
     "declarationDir": "lib/types"
   },
-  "exclude": ["src/**/*.test.ts", "src/client", "src/generated"]
+  "exclude": ["src/**/*.test.ts", "src/client"]
 }
