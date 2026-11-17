@@ -71,6 +71,10 @@ window.__ModuleLoader__.load({
         presetChrome: '谷歌浏览器',
         presetMysql: 'MySQL 数据库',
         presetRedis: 'Redis',
+        presetAwesun: '向日葵远程控制',
+        descAwesun: '向日葵（AweSun）官方 MCP：远程控制设备、查看设备列表，需本机已安装向日葵客户端并获取 API Token。',
+        fieldApiUrl: 'API 地址（AWESUN_API_URL）',
+        awesunHint: '需先安装向日葵客户端（macOS 默认路径 /Applications/AweSun.app）。Token 在向日葵客户端设置中获取，只保存在本机加密保险箱。',
         descMysql: '连接 MySQL：查询表结构、执行 SQL（需本机已装 uv）',
         descRedis: '连接 Redis：读写键值、执行命令（需本机已装 uv）',
         fieldHost: '主机（host）',
@@ -157,6 +161,10 @@ window.__ModuleLoader__.load({
         presetChrome: 'Google Chrome',
         presetMysql: 'MySQL',
         presetRedis: 'Redis',
+        presetAwesun: 'AweSun Remote',
+        descAwesun: 'Official AweSun MCP: remote-control devices, list machines. Requires the AweSun desktop client and an API token.',
+        fieldApiUrl: 'API URL (AWESUN_API_URL)',
+        awesunHint: 'Install the AweSun client first (macOS default: /Applications/AweSun.app). Get the token in AweSun settings; it is stored in the local encrypted vault only.',
         descMysql: 'Connect MySQL: inspect schema, run SQL (requires uv)',
         descRedis: 'Connect Redis: read/write keys, run commands (requires uv)',
         fieldHost: 'Host',
@@ -485,7 +493,7 @@ window.__ModuleLoader__.load({
           command: 'npx', args: ['-y', 'weixin-mcp'],
           auth: 'wxqr',
         },
-        renderAuth: ({ h: H, t, api, draft, setDraft, initial, onSaved, doSave, busy, setBusy, setAuthMsg }) => H(React.Fragment, null,
+        renderAuth: ({ h: H, t, api, draft, setDraft, initial, onSaved, doSave, busy, setBusy, setAuthMsg, authMsg }) => H(React.Fragment, null,
           H(WechatSessionPicker, { t, api, value: draft.targetSession ?? '', onChange: (v) => setDraft((d) => ({ ...d, targetSession: v })) }),
           H(WechatQrAuth, {
             t, api, onSaved, onSave: () => doSave(false), busy, setBusy,
@@ -563,6 +571,32 @@ window.__ModuleLoader__.load({
         },
       },
       {
+        id: 'awesun',
+        icon: '🌻',
+        labelKey: 'presetAwesun',
+        descKey: 'descAwesun',
+        lockTemplate: true,
+        // API 地址记录为 AWESUN_API_URL 环境变量（默认本机 8908，可改）；token 走 vault 注入 AWESUN_API_TOKEN
+        envPrefix: 'AWESUN',
+        connFields: ['api_url'],
+        template: {
+          title: '向日葵', serverName: 'awesun-mcp-server', transport: 'stdio',
+          command: '/Applications/AweSun.app/Contents/Helpers/awesun-mcp-server',
+          args: [],
+          connParams: { api_url: 'http://127.0.0.1:8908' },
+          credEnv: 'AWESUN_API_TOKEN',
+        },
+        renderAuth: ({ h: H, Field: F, inputCls: ic, t, draft, setDraft, set, initial }) => {
+          const p = draft.connParams ?? {};
+          const setP = (k) => (e) => setDraft((d) => ({ ...d, connParams: { ...(d.connParams ?? {}), [k]: e.target.value } }));
+          return H(React.Fragment, null,
+            H(F, { label: t('fieldApiUrl') }, H('input', { className: ic, value: p.api_url ?? '', onChange: setP('api_url'), placeholder: 'http://127.0.0.1:8908' })),
+            H(F, { label: t('fieldToken') },
+              H('input', { className: ic, type: 'password', value: draft.token === '●' ? '' : draft.token ?? '', onChange: set('token'), placeholder: initial?.token === '●' ? '已保存 · 留空保持不变' : '粘贴向日葵 API Token' })),
+            H('div', { className: 'mcx-auth-hint' }, t('awesunHint')));
+        },
+      },
+      {
         id: 'custom',
         icon: '⚙️',
         labelKey: 'presetCustom',
@@ -588,6 +622,7 @@ window.__ModuleLoader__.load({
       if (sn === 'chrome-devtools' || /chrome-devtools-mcp/.test(`${c.command ?? ''} ${(c.args ?? []).join(' ')}`)) return 'chrome';
       if (sn === 'mysql' || /mysql[_-]mcp/.test(`${c.command ?? ''} ${(c.args ?? []).join(' ')}`)) return 'mysql';
       if (sn === 'redis' || /redis-mcp-server/.test(`${c.command ?? ''} ${(c.args ?? []).join(' ')}`)) return 'redis';
+      if (sn === 'awesun-mcp-server' || /awesun-mcp-server/.test(String(c.command ?? '')) || c.credEnv === 'AWESUN_API_TOKEN') return 'awesun';
       if (c.auth === 'wxqr' || sn === 'weixin-mcp') return 'wechat';
       if (c.auth === 'wps' || sn === 'kdocs-wps' || /mcp-center\.wps\.cn/.test(url)) return 'kdocs';
       if (c.auth === 'pat' || sn === 'github' || /api\.githubcopilot\.com/.test(url)) return 'github';
@@ -752,12 +787,18 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const authUi = def.renderAuth
-        ? def.renderAuth({
-            h, Field, inputCls, t, api, draft, set, setDraft, initial,
-            onSaved, doSave, busy: authBusy, setBusy: setAuthBusy, setAuthMsg,
-          })
-        : null;
+      // 防护：某个连接器的 renderAuth 抛错时只显示错误提示，不白屏整个面板
+      let authUi = null;
+      try {
+        authUi = def.renderAuth
+          ? def.renderAuth({
+              h, Field, inputCls, t, api, draft, set, setDraft, initial,
+              onSaved, doSave, busy: authBusy, setBusy: setAuthBusy, setAuthMsg, authMsg,
+            })
+          : null;
+      } catch (e) {
+        authUi = h('div', { className: 'mcx-error' }, '该连接器的表单渲染出错: ' + String(e?.message ?? e));
+      }
 
       return h('form', { className: 'mcx-editor mcx-editor-wide', onSubmit: submit },
         h('div', { className: 'mcx-editor-head' },
