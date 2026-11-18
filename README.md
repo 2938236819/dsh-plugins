@@ -40,6 +40,10 @@ dsh-mcp-connectors
 
 `renderAuth(ui)` 接收 `{ h, Field, inputCls, t, api, draft, set, setDraft, initial, onSaved, doSave, busy, setBusy, setAuthMsg }`，返回该连接器特有的表单区（令牌输入、OAuth 按钮、扫码框等）；没有特有字段的（如自定义）设为 `null`。
 
+## 主题对比度守卫（任何主题下可读）
+
+`client.js` 内置运行时颜色守卫：插件启动 / 切换主题（`theme/change`）/ 面板挂载时，读取 DSH 主题 token 的实际计算色，按 WCAG 相对亮度为每个表面（base/l1/l2/overlay/brand/页面背景）生成 `--mcx-fg-*`（文字自动取近白或近黑）、`--mcx-fg2-/fg3-*`（次级/三级）、`--mcx-line/line2-*`（边框）以及 `--mcx-<语义>-<表面>`（品牌/成功/警示/错误色达标即保留、不达标退自动色）CSS 变量。所有样式优先消费这些变量，缺失时逐级退回主题 token / 固定色。纯函数部分（`mcx-color-helpers` 标记区）由 `test/color.test.mjs` 覆盖（`node test/color.test.mjs`）。
+
 ## 隐私
 
 - 所有令牌 / 凭据 / 会话数据仅存储在用户本机（`~/.dsh/`）
