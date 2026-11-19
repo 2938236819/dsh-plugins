@@ -131,6 +131,19 @@
   .gpop{position:absolute;display:none;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(15,23,42,.25);padding:14px 16px;width:300px}
   .gpop.show{display:block}
   .gpop .x{position:absolute;right:8px;top:6px;cursor:pointer;color:var(--sub);font-size:16px}
+  .ico{flex:none;vertical-align:middle;display:inline-block}
+  .nav .item{gap:9px}
+  .nav .item .ico{color:#64748b}
+  .nav .item.active .ico{color:var(--brand)}
+  .ch{display:inline-flex;align-items:center;gap:8px}
+  .ch .ico{color:#64748b}
+  .tip{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:#94a3b8;cursor:help;position:relative;vertical-align:middle;margin-left:4px}
+  .tip:hover{color:var(--brand)}
+  .tip .bubble-tip{display:none;position:absolute;left:0;top:calc(100% + 8px);background:#1f2937;color:#fff;font-size:12px;line-height:1.5;padding:7px 10px;border-radius:7px;width:max-content;max-width:260px;white-space:normal;z-index:70;box-shadow:0 6px 18px rgba(0,0,0,.2);font-weight:400}
+  .tip:hover .bubble-tip{display:block}
+  .iconbtn{display:inline-flex;align-items:center;gap:6px}
+  .legend{display:inline-flex;align-items:center;gap:10px;font-size:12px;color:var(--sub)}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}
   .toast{position:fixed;right:22px;bottom:22px;background:#1f2937;color:#fff;padding:10px 14px;border-radius:9px;font-size:13px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:60}
   .toast.show{opacity:1;transform:none}
   .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;align-items:center;justify-content:center;z-index:50}
@@ -142,10 +155,10 @@
 <div class="app">
   <aside class="nav">
     <div class="brand">设置</div>
-    <div class="item active">🧠 记忆 <span class="pill red" id="navBadge" style="margin-left:auto">3</span></div>
-    <div class="item">⚙️ 通用</div>
-    <div class="item">🔌 连接器</div>
-    <div class="item">🎨 外观</div>
+    <div class="item active"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3a3 3 0 0 0-3 3v0a3 3 0 0 0-2.6 4.5A3 3 0 0 0 4 15a3 3 0 0 0 3 3h0V3z"/><path d="M15 3a3 3 0 0 1 3 3v0a3 3 0 0 1 2.6 4.5A3 3 0 0 1 20 15a3 3 0 0 1-3 3h0V3z"/></svg><span>记忆</span><span class="pill red" id="navBadge" style="margin-left:auto">3</span></div>
+    <div class="item"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>通用</span></div>
+    <div class="item"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6"/></svg><span>连接器</span></div>
+    <div class="item"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16" cy="10" r="1"/></svg><span>外观</span></div>
     <div class="sep"></div>
     <div class="muted" style="padding:0 10px">原型为模拟数据，操作只在页面内生效，不写入数据库。</div>
   </aside>
@@ -173,7 +186,6 @@
     <section class="panel active" id="p-overview">
       <div class="card">
         <h2>运行状态</h2>
-        <p class="desc">一眼看清记忆系统是否健康。</p>
         <div class="grid2">
           <div class="status"><span class="dot ok"></span>数据库：MySQL · 已连接</div>
           <div class="status"><span class="dot ok"></span>会话镜像：同步正常</div>
@@ -183,7 +195,6 @@
       </div>
       <div class="card">
         <h2>记忆概况</h2>
-        <p class="desc">短期 / 长期记忆数量（模拟）。</p>
         <table>
           <thead><tr><th>类型</th><th>条数</th><th>最近更新</th><th>说明</th></tr></thead>
           <tbody>
@@ -198,8 +209,7 @@
     <!-- ============ 会话开关（按会话独立） ============ -->
     <section class="panel" id="p-sessions">
       <div class="card">
-        <h2>会话列表（记忆开关 + 收集进度）</h2>
-        <p class="desc">每个会话独立拥有记忆开关（默认开启）和收集计数。点击会话可查看其聊天框，开关在聊天框内切换。收集阈值为 10 轮。</p>
+        <h2>会话列表（记忆开关 + 收集进度） <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">每个会话独立拥有记忆开关（默认开启）和收集计数。</span></span></h2>
         <div id="sessList"></div>
       </div>
       <div class="card" id="chatCard">
@@ -210,8 +220,7 @@
     <!-- ============ 收集算法 ============ -->
     <section class="panel" id="p-collect">
       <div class="card">
-        <h2>收集算法</h2>
-        <p class="desc">每个会话按自己的轮数独立触发。例：设为 10 轮，A 聊 7 次、B 聊 5 次，两者都不触发；只有各自到 10 次才收集。</p>
+        <h2>收集算法 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">每个会话按自己的轮数独立触发。例：设为 10 轮，A 聊 7 次、B 聊 5 次，两者都不触发。</span></span></h2>
         <div class="grid2">
           <div class="field"><label>触发轮数（每个会话）</label>
             <div class="row"><input type="range" id="roundSlider" min="2" max="50" value="10" style="flex:1" oninput="roundChange(this.value)" /><span id="roundVal" style="min-width:52px;font-weight:600">10 轮</span></div></div>
@@ -219,12 +228,9 @@
         </div>
         <div class="field" style="margin-top:12px"><label>收集提示词（可个性化）</label>
           <textarea>请提取本轮会话中值得长期记住的事实、偏好、决策和进行中的项目。忽略寒暄与一次性闲聊。若上下文不足以判断用户真实意图，请返回“暂不记忆”。</textarea></div>
-        <div class="note"><b>“不记忆” ≠ 跳过：</b>判定无价值时不写入，游标不前移，内容保留，下次触发一并带入。</div>
-        <div class="note info"><b>归档补收集：</b>会话归档且开关开启时，对未收集的部分做一次收集（如设 10 轮、只聊 8 轮）。若这部分判定无价值，系统记录一条“该会话已归档，未收集内容已判定为无价值”，不会静默丢失。</div>
       </div>
       <div class="card">
-        <h2>模拟收集 / 归档</h2>
-        <p class="desc">选择会话与场景，看结果如何写入。</p>
+        <h2>模拟收集 / 归档 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">选择会话与场景，看结果如何写入。</span></span></h2>
         <div class="grid2">
           <div class="field"><label>会话</label><div id="ddSim"></div></div>
           <div class="field"><label>场景</label><div id="ddScene"></div></div>
@@ -233,8 +239,7 @@
         <div class="card" style="margin-top:12px;background:#fcfcfd"><div id="simLog" class="muted">选择后点击“执行模拟”。</div></div>
       </div>
       <div class="card">
-        <h2>驳回 → 理解原因</h2>
-        <p class="desc">点击步骤查看说明。</p>
+        <h2>驳回 → 理解原因 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">点击步骤查看说明。</span></span></h2>
         <div class="layers" id="rejLayers">
           <div class="layer on" onclick="pickRej(0)"><div class="n">第 1 步</div><div class="t">记录驳回</div><div class="d">哪条、什么动作、原话、上下文</div></div>
           <div class="arrow">→</div>
@@ -250,7 +255,6 @@
     <section class="panel" id="p-memories">
       <div class="card">
         <h2>三层读取</h2>
-        <p class="desc">点击层级体验读取过程。第 1 层选类型 → 第 2 层看简介 → 第 3 层读细节。</p>
         <div class="layers" id="readLayers">
           <div class="layer on" onclick="pickLayer(0)"><div class="n">第 1 层</div><div class="t">选类型</div><div class="d">列出记忆类型</div></div>
           <div class="arrow">→</div>
@@ -274,20 +278,19 @@
     <section class="panel active" id="p-relgraph">
       <div class="card">
         <div class="row" style="margin-bottom:6px">
-          <h2 style="margin:0">记忆关系图</h2>
+          <h2 style="margin:0">记忆关系图 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">节点是记忆，连线表示语义相近。悬停高亮相邻记忆，点击查看详情，可拖拽。</span></span></h2>
           <span class="pill green">模拟数据 · 60 条</span>
           <div class="seg" style="margin-left:auto" id="rSeg">
             <span class="on" data-k="all">全部</span><span data-k="项目">项目</span><span data-k="偏好">偏好</span><span data-k="决策">决策</span><span data-k="进度">进度</span>
           </div>
         </div>
-        <p class="desc">节点是记忆，连线表示语义相近。悬停一个节点会高亮它的相邻记忆；点击节点查看详情；可拖拽节点。</p>
         <div class="gwrap" style="background:#fbfbfc;border:1px solid var(--line)">
           <div id="rChart" style="position:absolute;inset:0"></div>
           <div class="gpop" id="rPop"><span class="x" onclick="rClosePop()">×</span><div id="rPopBody"></div></div>
         </div>
         <div class="row" style="margin-top:10px">
           <button class="btn" onclick="rReset()">重新布局</button>
-          <span class="muted">图例：蓝 项目 · 绿 偏好 · 黄 决策 · 粉 进度</span>
+          <span class="legend"><i style="background:#60a5fa"></i>项目 <i style="background:#34d399"></i>偏好 <i style="background:#fbbf24"></i>决策 <i style="background:#f472b6"></i>进度</span>
         </div>
       </div>
     </section>
@@ -296,7 +299,6 @@
     <section class="panel" id="p-questions">
       <div class="card">
         <h2>提醒设置</h2>
-        <p class="desc">超时未答时通过通知渠道提醒，只说明“有几条待回答”。</p>
         <div class="grid3">
           <div class="field"><label>首次提醒：超过</label><div class="fld-row"><input value="24" /><div class="dd" data-dd="h"></div></div></div>
           <div class="field"><label>之后每隔</label><div class="fld-row"><input value="1" /><div class="dd" data-dd="d"></div></div></div>
@@ -305,10 +307,9 @@
       </div>
       <div class="card">
         <div class="row" style="margin-bottom:6px">
-          <h2 style="margin:0">疑问收件箱</h2><span class="pill amber" id="qPending">3 待回答</span>
+          <h2 style="margin:0">疑问收件箱 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">系统不替你猜答案；未答超时只提醒；支持多轮追问细节。</span></span></h2><span class="pill amber" id="qPending">3 待回答</span>
           <div class="seg" style="margin-left:auto" id="qSeg"><span class="on" data-f="pending">待回答</span><span data-f="answered">已回答</span><span data-f="archived">已归档</span></div>
         </div>
-        <p class="desc">后台需要你判断的事情集中在这里。系统不替你猜答案；未答超时只提醒，且支持多轮追问细节。</p>
         <div id="qList"></div>
       </div>
       
@@ -317,8 +318,7 @@
     <!-- ============ 人格 ============ -->
     <section class="panel" id="p-persona">
       <div class="card">
-        <h2>人格 / 灵魂 / 规则</h2>
-        <p class="desc">修改会产生新版本可回滚；内核建议的修改需确认。</p>
+        <h2>人格 / 灵魂 / 规则 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">修改会产生新版本可回滚；内核建议的修改需确认。</span></span></h2>
         <div class="grid3" id="personaTabs">
           <div class="opt sel" onclick="pickPersona(this,'persona')">人格：语气与称呼</div>
           <div class="opt" onclick="pickPersona(this,'soul')">灵魂：价值观</div>
@@ -336,8 +336,7 @@
     <!-- ============ 定时任务 ============ -->
     <section class="panel" id="p-tasks">
       <div class="card">
-        <h2>定时任务</h2>
-        <p class="desc">让 Agent 定时执行指定事情。可暂停、恢复、删除。</p>
+        <h2>定时任务 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">让 Agent 定时执行指定事情。</span></span></h2>
         <table><thead><tr><th>任务</th><th>周期</th><th>上次</th><th>状态</th><th>操作</th></tr></thead><tbody id="taskBody"></tbody></table>
         <div class="row" style="margin-top:10px"><button class="btn primary" onclick="addTask()">+ 新建定时任务</button></div>
       </div>
@@ -346,8 +345,7 @@
     <!-- ============ 内核 ============ -->
     <section class="panel" id="p-kernel">
       <div class="card">
-        <h2>内核（定时思考）</h2>
-        <p class="desc">按固定节拍思考三个问题。</p>
+        <h2>内核（定时思考） <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">按固定节拍思考三个问题。</span></span></h2>
         <div class="grid2">
           <div class="field"><label>节拍方式</label><div class="dd" id="ddK"></div></div>
           <div class="field"><label>时刻 / 间隔</label><input value="09:00, 18:00" /></div>
@@ -365,8 +363,7 @@
     <!-- ============ 权限 ============ -->
     <section class="panel" id="p-perm">
       <div class="card">
-        <h2>自主权限（学习式）</h2>
-        <p class="desc">初始全部需确认。你确认过的动作会记录，同类不再询问，可随时撤销。</p>
+        <h2>自主权限（学习式） <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">初始全部需确认。你确认过的动作会记录，同类不再询问，可随时撤销。</span></span></h2>
         <table><thead><tr><th>动作</th><th>策略</th><th>来源</th><th>操作</th></tr></thead><tbody id="permBody"></tbody></table>
       </div>
     </section>
@@ -374,20 +371,19 @@
     <!-- ============ 通知 ============ -->
     <section class="panel" id="p-notify">
       <div class="card">
-        <h2>通知渠道</h2>
-        <p class="desc">渠道可扩展，目前先启用邮件（SMTP）。</p>
+        <h2>通知渠道 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">渠道可扩展，目前先启用邮件（SMTP）。</span></span></h2>
         <table>
           <thead><tr><th>渠道</th><th>状态</th><th>配置</th><th>启用</th></tr></thead>
           <tbody>
             <tr>
-              <td>📧 邮件（SMTP）</td>
+              <td><span class="ch"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>邮件（SMTP）</span></span></td>
               <td><span class="status"><span class="dot ok" id="mailDot"></span><span id="mailState">已启用</span></span></td>
               <td><div class="grid2" style="grid-template-columns:1fr 1fr">
                 <div class="field"><label>收件邮箱</label><input value="mingyang@example.com" /></div>
                 <div class="field"><label>SMTP 服务器</label><input value="smtp.example.com:465" /><div class="hint">授权码加密保存</div></div></div></td>
               <td><span class="toggle on" id="mailToggle" onclick="toggleMail()"></span></td>
             </tr>
-            <tr><td>💬 其它渠道</td><td><span class="pill gray">二期</span></td><td class="muted">企业微信 / 钉钉 / 飞书</td><td><span class="toggle"></span></td></tr>
+            <tr><td><span class="ch"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></svg><span>其它渠道</span></span></td><td><span class="pill gray">二期</span></td><td class="muted">企业微信 / 钉钉 / 飞书</td><td><span class="toggle"></span></td></tr>
           </tbody>
         </table>
         <div class="row" style="margin-top:12px"><button class="btn" onclick="sendTestMail()">发送测试邮件</button><span class="muted" id="mailMsg"></span></div>
@@ -405,8 +401,7 @@
     <!-- ============ 数据库与设置 ============ -->
     <section class="panel" id="p-db">
       <div class="card">
-        <h2>数据库连接</h2>
-        <p class="desc">通过适配器接入，支持 MySQL / PostgreSQL / SQLite / SQL Server，业务代码不写死 SQL。</p>
+        <h2>数据库连接 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">通过适配器接入，支持 MySQL / PostgreSQL / SQLite / SQL Server，业务代码不写死 SQL。</span></span></h2>
         <div class="grid2">
           <div class="field"><label>数据库类型</label><div class="dd" id="ddDb"></div></div>
           <div class="field"><label>时区</label><input value="+08:00" /></div>
@@ -425,8 +420,7 @@
       </div>
 
       <div class="card">
-        <h2>插件设置（本地为准，数据库为副本）</h2>
-        <p class="desc">所有修改先写本地并立即生效；按间隔同步到数据库。两端同时修改同一项时，按最后修改时间取较新的。</p>
+        <h2>插件设置 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">修改先写本地并立即生效；按间隔同步到数据库。同一项两端都改时，取最后修改时间较新的。</span></span></h2>
         <div class="grid2">
           <div class="field"><label>同步间隔</label><div class="fld-row"><input value="10" /><div class="dd" data-dd="sync"></div></div></div>
           <div class="field"><label>上次推送</label><input value="今天 13:20 · 成功（模拟）" disabled /></div>
@@ -436,7 +430,6 @@
           <button class="btn" onclick="toast('已从数据库拉取（模拟）')">从数据库拉取</button>
           <span class="status" style="margin-left:auto"><span class="dot ok"></span>本地与数据库一致</span>
         </div>
-        <div class="note info">敏感信息（数据库密码、SMTP 授权码）加密存储，密钥在本机钥匙串。</div>
       </div>
 
       <div class="card">
@@ -553,7 +546,6 @@ function openSess(id){
   curSess=sessions.find(x=>x.id===id);
   const s=curSess;
   document.getElementById('chatCard').innerHTML=`<h2>聊天框：${s.name}</h2>
-    <p class="desc">记忆开关在聊天框内，只对当前会话生效，默认开启。</p>
     <div class="chat">
       <div class="bar"><span class="muted">会话：${s.name}${s.arch?' · 已归档':''}</span>
         <span class="memchip ${s.mem?'on':''}" id="chip" onclick="toggleMem()">${s.mem?'● 记忆开启':'○ 记忆关闭'}</span></div>
@@ -563,8 +555,7 @@ function openSess(id){
         <button class="btn" onclick="sendTurn()" ${s.arch?'disabled':''}>模拟再聊一轮</button>
         <button class="btn danger" style="margin-left:auto" onclick="archiveSess()" ${s.arch?'disabled':''}>归档会话</button>
       </div>
-    </div>
-    <div class="note info" id="sessNote" style="display:none"></div>`;
+    </div>`;
 }
 function toggleMem(){
   curSess.mem=!curSess.mem;openSess(curSess.id);renderSess();
@@ -573,7 +564,7 @@ function toggleMem(){
 function sendTurn(){
   curSess.turns++;
   if(curSess.turns%ROUNDS.v===0 && curSess.mem){
-    showNote(`✅ 「${curSess.name}」已到 ${ROUNDS.v} 轮，触发收集。`);
+    showNote(`「${curSess.name}」已到 ${ROUNDS.v} 轮，触发收集。`);
   }
   openSess(curSess.id);renderSess();
 }
@@ -584,12 +575,12 @@ function archiveSess(){
     // 归档补收集：未收集的部分（如 8 轮）做一次收集
     if(s.id==='s1'){
       s.noval+=1;
-      showNote(`📦 已归档。未收集的 ${pending} 轮判定为：无价值。已记录：“该会话已归档，未收集内容已判定为无价值”。`);
+      showNote(`已归档。未收集的 ${pending} 轮判定为：无价值。已记录：“该会话已归档，未收集内容已判定为无价值”。`);
     }else{
-      showNote(`📦 已归档。未收集的 ${pending} 轮已做一次补收集，提取 1 条记忆。`);
+      showNote(`已归档。未收集的 ${pending} 轮已做一次补收集，提取 1 条记忆。`);
     }
   }else{
-    showNote('📦 已归档。');
+    showNote('已归档。');
   }
   s.arch=true;s.mem=false;openSess(s.id);renderSess();
 }
@@ -606,10 +597,10 @@ function simRun(){
   const sid=sel?sel.dataset.v:'s1';const scene=sc?sc.dataset.v:'remember';
   const s=sessions.find(x=>x.id===sid);
   const txt={
-    remember:`✅ 「${s.name}」记忆成功：提取 2 条（长期偏好 + 进行中项目）。游标前移到最新消息，并带入该会话已有摘要。`,
-    skip:`⏸ 「${s.name}」暂不记忆：上下文不足以判断用户意图。游标不前移，内容保留，下次一并带入。这不是跳过。`,
-    unsure:`❓ 「${s.name}」驳回待理解：无法判断原因，已生成一条疑问，等你回答后再更新规则。`,
-    arch:s.mem?`📦 「${s.name}」归档补收集：未收集部分已处理。`:`⚠️ 「${s.name}」记忆已关闭，不收集。`
+    remember:`「${s.name}」记忆成功：提取 2 条（长期偏好 + 进行中项目）。游标前移到最新消息，并带入该会话已有摘要。`,
+    skip:`「${s.name}」暂不记忆：上下文不足以判断用户意图。游标不前移，内容保留，下次一并带入。这不是跳过。`,
+    unsure:`「${s.name}」驳回待理解：无法判断原因，已生成一条疑问，等你回答后再更新规则。`,
+    arch:s.mem?`「${s.name}」归档补收集：未收集部分已处理。`:` 「${s.name}」记忆已关闭，不收集。`
   };
   document.getElementById('simLog').textContent=txt[scene];
 }
@@ -659,7 +650,7 @@ function renderQ(){
   const list=qs.filter(q=>q.st===qFilter);const pend=pendingCount();
   document.getElementById('qCount').textContent=pend;document.getElementById('navBadge').textContent=pend;
   document.getElementById('qPending').textContent=pend+' 待回答';
-  if(!list.length){document.getElementById('qList').innerHTML='<div class="empty">这里没有内容 ✨</div>';return}
+  if(!list.length){document.getElementById('qList').innerHTML='<div class="empty">{}暂无待处理</div>';return}
   document.getElementById('qList').innerHTML=list.map(q=>{
     const head=`<div class="top"><span class="pill blue">${q.src}</span><span>${q.ctx}</span>${q.urgent&&q.st==='pending'?'<span class="pill amber" style="margin-left:auto">需尽快回答</span>':''}</div>`;
     const thread=q.thread.length?`<div class="thread">${q.thread.map(m=>`<div class="tmsg ${m[0]==='me'?'me':'sys'}">${m[1]}</div>`).join('')}</div>`:'';
@@ -705,12 +696,12 @@ renderTasks();
 
 /* ===== 内核 ===== */
 const kData={who:'结论：语气偏好更简洁（近 3 次会话反馈）。建议将人格设为 v3，需你确认。',where:'进展：连接失败重试 → 方案待确认；周报草稿已生成。',next:'可自主：整理记忆摘要。需确认：发送周报（你曾驳回过自动发送），已生成疑问。'};
-function kDetail(k){document.getElementById('kDetail').innerHTML='<h2>思考结果（模拟）</h2><p class="desc">'+kData[k]+'</p>'}
+function kDetail(k){document.getElementById('kDetail').innerHTML='<h2>思考结果（模拟）</h2>'}
 function runKernel(){document.getElementById('kLast').textContent='上次：刚刚 · 结论已更新（模拟）';toast('内核已完成一次思考（模拟）')}
 
 /* ===== 权限 ===== */
 const perms=[{a:'读取记忆（只读）',ok:true,src:'你在 3 次会话中确认'},{a:'写入新的长期记忆',ok:false,src:'默认'},{a:'修改人格 / 规则',ok:false,src:'默认'},{a:'执行定时任务（已授权类）',ok:false,src:'默认'}];
-function renderPerms(){document.getElementById('permBody').innerHTML=perms.map((p,i)=>`<tr><td>${p.a}</td><td><span class="pill ${p.ok?'green':'amber'}">${p.ok?'✓ 自主执行':'? 需确认'}</span></td><td class="muted">${p.src}</td><td><button class="btn ghost" onclick="pTog(${i})">${p.ok?'撤销自主':'设为自主'}</button></td></tr>`).join('')}
+function renderPerms(){document.getElementById('permBody').innerHTML=perms.map((p,i)=>`<tr><td>${p.a}</td><td><span class="pill ${p.ok?'green':'amber'}">${p.ok?'自主执行':'需确认'}</span></td><td class="muted">${p.src}</td><td><button class="btn ghost" onclick="pTog(${i})">${p.ok?'撤销自主':'设为自主'}</button></td></tr>`).join('')}
 function pTog(i){perms[i].ok=!perms[i].ok;perms[i].src=perms[i].ok?'你刚刚确认（模拟）':'已撤销，恢复需确认';renderPerms();toast('权限已更新（模拟）')}
 renderPerms();
 
