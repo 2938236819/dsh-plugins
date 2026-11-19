@@ -3,500 +3,816 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>记忆 · 原型 (dsh-storage)</title>
+<title>记忆 · 可交互原型 v11 (dsh-storage)</title>
 <style>
-  :root {
-    --bg: #f6f7f9; --panel: #ffffff; --line: #e6e8ec; --text: #1d2129; --sub: #6b7280;
-    --brand: #2563eb; --brand-soft: #eaf1ff; --ok: #16a34a; --warn: #d97706; --err: #dc2626;
-    --radius: 10px;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: var(--bg); }
-  .app { display: grid; grid-template-columns: 220px 1fr; height: 100vh; min-height: 760px; }
+  :root{--bg:#f6f7f9;--panel:#fff;--line:#e6e8ec;--text:#1d2129;--sub:#6b7280;--brand:#2563eb;--brand-soft:#eaf1ff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--r:10px}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--text);background:var(--bg)}
+  .app{display:grid;grid-template-columns:200px 1fr;height:100vh;min-height:720px}
+  .nav{background:#fbfbfc;border-right:1px solid var(--line);padding:16px 12px;overflow:auto}
+  .nav .brand{font-weight:700;padding:6px 10px 14px;color:var(--sub);font-size:12px}
+  .nav .item{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:8px;color:var(--text)}
+  .nav .item.active{background:var(--brand-soft);color:var(--brand);font-weight:600}
+  .nav .sep{height:1px;background:var(--line);margin:10px 4px}
+  .main{overflow:auto;padding:22px 28px 40px}
+  .head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+  .head h1{font-size:20px;margin:0}
+  .tag{font-size:11px;color:var(--brand);background:var(--brand-soft);border-radius:6px;padding:2px 8px}
+  .sub{color:var(--sub);margin:0 0 18px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;flex-wrap:wrap}
+  .tabs .t{padding:9px 14px;cursor:pointer;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs .t.active{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+  .panel{display:none}.panel.active{display:block}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 4px}
+  .card .desc{color:var(--sub);font-size:12.5px;margin:0 0 12px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .field label{display:block;font-size:12.5px;color:var(--sub);margin-bottom:4px}
+  .field input,.field textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;outline:none}
+  .field input:focus,.field textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+  .field textarea{min-height:70px;resize:vertical}
+  .hint{font-size:11.5px;color:var(--sub);margin-top:3px}
+  .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .btn{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;font:inherit;transition:.15s}
+  .btn:hover{border-color:var(--brand);color:var(--brand)}
+  .btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .btn.primary:hover{color:#fff;opacity:.92}
+  .btn.ghost{border-color:transparent;background:transparent;color:var(--brand)}
+  .btn.danger{color:var(--err)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .toggle{position:relative;width:36px;height:20px;background:#cbd5e1;border-radius:20px;flex:none;cursor:pointer;transition:background .15s;display:inline-block}
+  .toggle::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+  .toggle.on{background:var(--ok)}.toggle.on::after{left:18px}
+  .status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.err{background:var(--err)}.dot.off{background:#9ca3af}
+  .progress{height:6px;background:#eef0f3;border-radius:6px;overflow:hidden;min-width:120px}
+  .progress span{display:block;height:100%;background:var(--brand)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--sub);font-weight:500;background:#fafafb}
+  .pill{font-size:11.5px;border-radius:6px;padding:1px 7px;display:inline-block}
+  .pill.blue{background:var(--brand-soft);color:var(--brand)}
+  .pill.green{background:#dcfce7;color:#166534}
+  .pill.gray{background:#f1f2f4;color:var(--sub)}
+  .pill.amber{background:#fef3c7;color:#92400e}
+  .pill.red{background:#fee2e2;color:#991b1b}
+  .note{background:#fffbeb;border:1px solid #fde68a;color:#854d0e;border-radius:8px;padding:9px 12px;font-size:12.5px;margin:12px 0 0}
+  .note.info{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}
+  .muted{color:var(--sub);font-size:12.5px}
+  .empty{text-align:center;color:var(--sub);padding:28px 0}
 
-  /* ---------- 左侧导航 ---------- */
-  .nav { background: #fbfbfc; border-right: 1px solid var(--line); padding: 16px 12px; }
-  .nav .brand { font-weight: 700; font-size: 15px; padding: 6px 10px 16px; }
-  .nav .item { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 8px; color: var(--text); cursor: pointer; }
-  .nav .item:hover { background: #eef0f3; }
-  .nav .item.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
-  .nav .item .ico { width: 18px; text-align: center; }
-  .nav .sep { height: 1px; background: var(--line); margin: 10px 4px; }
-  .nav .group { font-size: 12px; color: var(--sub); padding: 8px 10px 4px; }
-  .nav .badge { margin-left: auto; font-size: 11px; background: #fee2e2; color: var(--err); border-radius: 10px; padding: 0 6px; }
+  /* 自定义下拉（替代原生 select） */
+  .dd{position:relative;display:inline-block;min-width:140px}
+  .dd-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font:inherit;text-align:left}
+  .dd-btn:hover{border-color:#cbd5e1}
+  .dd.open .dd-btn{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+  .dd-btn::after{content:"";width:7px;height:7px;border-right:2px solid #94a3b8;border-bottom:2px solid #94a3b8;transform:rotate(45deg) translateY(-2px);transition:.15s;flex:none}
+  .dd.open .dd-btn::after{transform:rotate(-135deg) translateY(-2px)}
+  .dd-menu{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(15,23,42,.12);padding:5px;z-index:40;display:none;max-height:260px;overflow:auto}
+  .dd.open .dd-menu{display:block}
+  .dd-opt{padding:7px 10px;border-radius:7px;cursor:pointer;font-size:13.5px;display:flex;justify-content:space-between;align-items:center}
+  .dd-opt:hover{background:#f3f4f6}
+  .dd-opt.sel{color:var(--brand);font-weight:600;background:var(--brand-soft)}
+  .dd-opt.sel::after{content:"✓"}
+  .dd-wrap{display:flex;gap:8px;align-items:center}
+  .dd-wrap input{flex:1;min-width:60px}
+  .fld-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
-  /* ---------- 内容区 ---------- */
-  .main { overflow: auto; padding: 22px 28px 40px; }
-  .page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
-  .page-head h1 { font-size: 20px; margin: 0; }
-  .tag { font-size: 11px; color: var(--brand); background: var(--brand-soft); border-radius: 6px; padding: 2px 8px; }
-  .page-sub { color: var(--sub); margin: 0 0 18px; }
+  /* 会话聊天框 */
+  .chat{border:1px solid var(--line);border-radius:12px;background:#fff;overflow:visible}
+  .chat .bar{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .chat .body{padding:12px 14px;min-height:90px}
+  .chat .foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line);background:#fcfcfd;border-radius:0 0 12px 12px;flex-wrap:wrap}
+  .bubble{padding:7px 10px;border-radius:8px;margin:6px 0;max-width:80%;font-size:13px}
+  .bubble.u{background:#eef0f3;margin-left:auto}
+  .bubble.a{background:var(--brand-soft)}
+  .memchip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;background:#fff;cursor:pointer;user-select:none}
+  .memchip.on{border-color:var(--ok);color:#166534;background:#f0fdf4}
 
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
-  .tabs .t { padding: 9px 14px; cursor: pointer; color: var(--sub); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .tabs .t.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+  /* 会话列表 */
+  .sess{display:grid;grid-template-columns:1fr auto auto auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:#fff}
+  .sess .nm{font-weight:600}
+  .sess.arch{background:#fafafb;color:var(--sub)}
 
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; }
-  .card h2 { font-size: 15px; margin: 0 0 4px; }
-  .card .desc { color: var(--sub); font-size: 12.5px; margin: 0 0 12px; }
+  /* 疑问 */
+  .seg{display:inline-flex;background:#f1f2f4;border-radius:8px;padding:3px}
+  .seg span{padding:5px 12px;border-radius:6px;font-size:12.5px;color:var(--sub);cursor:pointer}
+  .seg span.on{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  .qcard{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;background:#fff}
+  .qcard.urgent{border-left:3px solid var(--warn)}
+  .qcard .top{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;color:var(--sub);flex-wrap:wrap}
+  .qcard .q{font-size:14.5px;font-weight:600}
+  .qcard .why{font-size:12.5px;color:var(--sub);margin:6px 0 10px}
+  .thread{margin:10px 0;display:flex;flex-direction:column;gap:6px}
+  .tmsg{max-width:82%;padding:7px 10px;border-radius:9px;font-size:13px}
+  .tmsg.sys{background:#f3f4f6;color:#374151}
+  .tmsg.me{background:var(--brand);color:#fff;align-self:flex-end}
+  .opts{display:flex;flex-wrap:wrap;gap:8px}
+  .opt{padding:6px 12px;border:1px solid var(--line);border-radius:999px;font-size:13px;cursor:pointer;background:#fff;user-select:none}
+  .opt:hover{border-color:var(--brand);color:var(--brand)}
+  .opt.sel{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .freeanswer{display:flex;gap:8px;margin-top:10px}
+  .freeanswer input{flex:1;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+  .answered{font-size:12.5px;color:var(--ok);margin-top:8px}
 
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
-  .field label { display: block; font-size: 12.5px; color: var(--sub); margin-bottom: 4px; }
-  .field input, .field select { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; font: inherit; background: #fff; }
-  .field .hint { font-size: 11.5px; color: var(--sub); margin-top: 3px; }
+  .layers{display:flex;gap:0;align-items:stretch;margin:8px 0 2px}
+  .layer{flex:1;border:1px solid var(--line);padding:10px 12px;background:#fcfcfd;cursor:pointer}
+  .layer:first-child{border-radius:8px 0 0 8px}.layer:last-child{border-radius:0 8px 8px 0}
+  .layer.on{background:var(--brand-soft);border-color:var(--brand)}
+  .layer .n{font-size:11px;color:var(--brand);font-weight:600}
+  .layer .t{font-weight:600;margin:2px 0}
+  .layer .d{font-size:12px;color:var(--sub)}
+  .arrow{align-self:center;padding:0 6px;color:var(--sub)}
 
-  .row { display: flex; align-items: center; gap: 10px; }
-  .btn { padding: 7px 14px; border-radius: 7px; border: 1px solid var(--line); background: #fff; cursor: pointer; font: inherit; }
-  .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
-  .btn.ghost { border-color: transparent; background: transparent; color: var(--brand); }
-  .btn.danger { color: var(--err); }
-
-  .toggle { position: relative; width: 36px; height: 20px; background: #cbd5e1; border-radius: 20px; flex: none; }
-  .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
-  .toggle.on { background: var(--ok); }
-  .toggle.on::after { left: 18px; }
-
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
-
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--sub); font-weight: 500; background: #fafafb; }
-  .pill { font-size: 11.5px; border-radius: 6px; padding: 1px 7px; }
-  .pill.blue { background: var(--brand-soft); color: var(--brand); }
-  .pill.green { background: #dcfce7; color: #166534; }
-  .pill.gray { background: #f1f2f4; color: var(--sub); }
-  .pill.amber { background: #fef3c7; color: #92400e; }
-
-  /* 三层读取 */
-  .layers { display: flex; gap: 0; align-items: stretch; margin: 8px 0 2px; }
-  .layer { flex: 1; border: 1px solid var(--line); padding: 10px 12px; background: #fcfcfd; }
-  .layer:first-child { border-radius: 8px 0 0 8px; } .layer:last-child { border-radius: 0 8px 8px 0; }
-  .layer .n { font-size: 11px; color: var(--brand); font-weight: 600; }
-  .layer .t { font-weight: 600; margin: 2px 0; }
-  .layer .d { font-size: 12px; color: var(--sub); }
-  .arrow { align-self: center; padding: 0 6px; color: var(--sub); }
-
-  /* 内核三问 */
-  .kernel { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .q { border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: #fcfcfd; }
-  .q .big { font-size: 15px; font-weight: 700; color: var(--brand); }
-  .q .sub { font-size: 12px; color: var(--sub); margin: 4px 0 8px; }
-  .q ul { margin: 0; padding-left: 16px; font-size: 12.5px; }
-  .q .file { margin-top: 8px; font-size: 11.5px; color: var(--sub); font-family: ui-monospace, Menlo, monospace; }
-
-  /* 收集设置 */
-  .slider-row { display: flex; align-items: center; gap: 12px; }
-  .slider-row input[type=range] { flex: 1; }
-  .slider-row .val { min-width: 64px; text-align: right; font-weight: 600; }
-  textarea { width: 100%; min-height: 80px; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font: inherit; resize: vertical; }
-
-  /* 权限表 */
-  .perm-ok { color: var(--ok); } .perm-ask { color: var(--warn); }
-
-  .note { background: #fffbeb; border: 1px solid #fde68a; color: #854d0e; border-radius: 8px; padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px; }
-  .muted { color: var(--sub); font-size: 12.5px; }
-
-  /* 会话开关示意 */
-  .chat-mock { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fff; }
-  .chat-mock .bar { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 8px; margin-bottom: 8px; }
-  .bubble { padding: 7px 10px; border-radius: 8px; margin: 6px 0; max-width: 80%; font-size: 13px; }
-  .bubble.u { background: #eef0f3; margin-left: auto; }
-  .bubble.a { background: var(--brand-soft); }
-
-  .inbox-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
-  .seg { display:inline-flex; background:#f1f2f4; border-radius:8px; padding:3px; }
-  .seg span { padding:5px 12px; border-radius:6px; font-size:12.5px; color:var(--sub); cursor:pointer; }
-  .seg span.on { background:#fff; color:var(--text); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
-  .qcard { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:10px; background:#fff; }
-  .qcard.urgent { border-left:3px solid var(--warn); }
-  .qcard .top { display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:12px; color:var(--sub); }
-  .qcard .q { border:none; padding:0; background:none; font-size:14.5px; color:var(--text); font-weight:600; }
-  .qcard .why { font-size:12.5px; color:var(--sub); margin:6px 0 10px; }
-  .opts { display:flex; flex-wrap:wrap; gap:8px; }
-  .opt { padding:6px 12px; border:1px solid var(--line); border-radius:999px; font-size:13px; cursor:pointer; background:#fff; }
-  .opt:hover { border-color:var(--brand); color:var(--brand); }
-  .opt.sel { background:var(--brand); color:#fff; border-color:var(--brand); }
-  .freeanswer { display:flex; gap:8px; margin-top:10px; }
-  .freeanswer input { flex:1; padding:7px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
-  .remind { font-size:12px; color:var(--warn); }
-  .chan { display:grid; grid-template-columns: 180px 1fr auto; gap:14px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
-  .chan:last-child { border-bottom:none; }
-  .chan .nm { font-weight:600; }
-  .chan .ds { font-size:12px; color:var(--sub); }
+  /* 图谱 */
+  .gwrap{position:relative;height:500px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b1020}
+  #gChart{position:absolute;inset:0}
+  .gpop{position:absolute;display:none;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(15,23,42,.25);padding:14px 16px;width:300px}
+  .gpop.show{display:block}
+  .gpop .x{position:absolute;right:8px;top:6px;cursor:pointer;color:var(--sub);font-size:16px}
+  .toast{position:fixed;right:22px;bottom:22px;background:#1f2937;color:#fff;padding:10px 14px;border-radius:9px;font-size:13px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:60}
+  .toast.show{opacity:1;transform:none}
+  .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal-mask.show{display:flex}
+  .modal{background:#fff;border-radius:12px;padding:20px 22px;width:460px;box-shadow:0 20px 50px rgba(0,0,0,.2)}
 </style>
 </head>
 <body>
 <div class="app">
-
-  <!-- ============ 左侧导航：DSH 设置页，"记忆" 置顶 ============ -->
   <aside class="nav">
     <div class="brand">设置</div>
-    <div class="item active"><span class="ico">🧠</span>记忆 <span class="badge">2</span></div>
-    <div class="item"><span class="ico">⚙️</span>通用</div>
-    <div class="item"><span class="ico">🔌</span>连接器</div>
-    <div class="item"><span class="ico">🗄️</span>会话存储</div>
-    <div class="item"><span class="ico">🎨</span>外观</div>
+    <div class="item active">🧠 记忆 <span class="pill red" id="navBadge" style="margin-left:auto">3</span></div>
+    <div class="item">⚙️ 通用</div>
+    <div class="item">🔌 连接器</div>
+    <div class="item">🎨 外观</div>
     <div class="sep"></div>
-    <div class="group">原型说明</div>
-    <div class="muted" style="padding:0 10px;">"记忆" 位于设置导航最顶部（原“会话存储”迁入其下的「数据库」标签）。点击后右侧为记忆设计页。</div>
+    <div class="muted" style="padding:0 10px">原型为模拟数据，操作只在页面内生效，不写入数据库。</div>
   </aside>
 
-  <!-- ============ 右侧内容：记忆设置页 ============ -->
   <main class="main">
-    <div class="page-head">
-      <h1>记忆</h1><span class="tag">原型 v0.1</span>
-    </div>
-    <p class="page-sub">数据库连接 · 记忆收集 · 记忆检索 · 人格/灵魂/规则 · 定时任务 · 内核</p>
+    <div class="head"><h1>记忆</h1><span class="tag">可交互原型 v11</span></div>
+    <p class="sub">会话 · 收集 · 记忆 · 图谱 · 疑问 · 通知 · 人格 · 定时任务 · 内核 · 权限 · 设置</p>
 
-    <div class="tabs">
-      <div class="t active">概览</div>
-      <div class="t">数据库</div>
-      <div class="t">记忆收集</div>
-      <div class="t">记忆库</div>
-      <div class="t">人格 / 灵魂 / 规则</div>
-      <div class="t">定时任务</div>
-      <div class="t">内核</div>
-      <div class="t">权限</div>
-      <div class="t">疑问 <span class="badge">3</span></div>
-      <div class="t">通知</div>
+    <div class="tabs" id="tabs">
+      <div class="t active" data-p="overview">概览</div>
+      <div class="t" data-p="sessions">会话开关</div>
+      <div class="t" data-p="collect">收集算法</div>
+      <div class="t" data-p="memories">记忆库</div>
+      <div class="t" data-p="graph">记忆图谱 <span class="pill blue">3D</span></div>
+      <div class="t" data-p="questions">疑问 <span class="pill red" id="qCount">3</span></div>
+      <div class="t" data-p="persona">人格 / 灵魂 / 规则</div>
+      <div class="t" data-p="tasks">定时任务</div>
+      <div class="t" data-p="kernel">内核</div>
+      <div class="t" data-p="perm">自主权限</div>
+      <div class="t" data-p="notify">通知</div>
+      <div class="t" data-p="db">数据库与设置</div>
     </div>
 
-    <!-- ---------- 概览 ---------- -->
-    <div class="card">
-      <h2>运行状态</h2>
-      <p class="desc">一眼看清记忆系统是否健康。</p>
-      <div class="grid2">
-        <div class="row"><span class="status"><span class="dot ok"></span>数据库：MySQL · 已连接</span></div>
-        <div class="row"><span class="status"><span class="dot ok"></span>会话镜像：同步正常</span></div>
-        <div class="row"><span class="status"><span class="dot warn"></span>记忆收集：待触发（已积累 4/10 轮）</span></div>
-        <div class="row"><span class="status"><span class="dot ok"></span>内核：下次思考 14:30</span></div>
+    <!-- ============ 概览 ============ -->
+    <section class="panel active" id="p-overview">
+      <div class="card">
+        <h2>运行状态</h2>
+        <p class="desc">一眼看清记忆系统是否健康。</p>
+        <div class="grid2">
+          <div class="status"><span class="dot ok"></span>数据库：MySQL · 已连接</div>
+          <div class="status"><span class="dot ok"></span>会话镜像：同步正常</div>
+          <div class="status"><span class="dot warn"></span>待收集会话：2 个</div>
+          <div class="status"><span class="dot ok"></span>内核：下次思考 18:00</div>
+        </div>
       </div>
-    </div>
-
-    <div class="card">
-      <h2>记忆概况</h2>
-      <p class="desc">短期 / 长期记忆数量与最近更新。</p>
-      <table>
-        <thead><tr><th>类型</th><th>条数</th><th>最近更新</th><th>说明</th></tr></thead>
-        <tbody>
-          <tr><td>短期记忆</td><td>128</td><td>3 分钟前</td><td>近期会话摘要，按时间衰减</td></tr>
-          <tr><td>长期记忆</td><td>46</td><td>昨天 21:10</td><td>稳定事实 / 偏好 / 长期项目</td></tr>
-          <tr><td>待收集会话</td><td>1</td><td>刚刚</td><td>上下文不足，等待后续合并</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- ---------- 数据库 ---------- -->
-    <div class="card">
-      <h2>数据库连接</h2>
-      <p class="desc">支持多种数据库，通过适配器接入，业务代码不写死 SQL。</p>
-      <div class="grid2">
-        <div class="field"><label>数据库类型</label>
-          <select><option>MySQL</option><option>PostgreSQL</option><option>SQLite</option><option>SQL Server</option></select></div>
-        <div class="field"><label>时区</label><input value="+08:00" /></div>
-        <div class="field"><label>主机</label><input value="127.0.0.1" /></div>
-        <div class="field"><label>端口</label><input value="3306" /></div>
-        <div class="field"><label>用户名</label><input value="memory_app" /></div>
-        <div class="field"><label>密码</label><input type="password" value="••••••••" />
-          <div class="hint">明文存于 ~/.dsh/dsh-storage.json，建议专用最小权限账号</div></div>
-        <div class="field" style="grid-column: span 2"><label>库名</label><input value="agent" /></div>
+      <div class="card">
+        <h2>记忆概况</h2>
+        <p class="desc">短期 / 长期记忆数量（模拟）。</p>
+        <table>
+          <thead><tr><th>类型</th><th>条数</th><th>最近更新</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>短期记忆</td><td>128</td><td>3 分钟前</td><td>近期会话摘要，按时间衰减</td></tr>
+            <tr><td>长期记忆</td><td>46</td><td>昨天 21:10</td><td>稳定事实 / 偏好 / 长期项目</td></tr>
+            <tr><td>无价值记录</td><td>5</td><td>今天 11:40</td><td>归档时判定为无价值的未收集部分</td></tr>
+          </tbody>
+        </table>
       </div>
-      <div class="row" style="margin-top:14px">
-        <button class="btn">测试连接</button>
-        <button class="btn">建表 / 检查表结构</button>
-        <button class="btn primary">保存</button>
-        <span class="status" style="margin-left:auto"><span class="dot ok"></span>连接成功，表已就绪</span>
-      </div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>设置同步（数据库为准）</h2>
-      <p class="desc">所有插件设置以数据库为权威来源；本地文件仅作缓存。两者不一致时，用数据库覆盖本地。</p>
-      <div class="grid2">
-        <div class="field"><label>同步间隔</label>
-          <div class="grid2" style="grid-template-columns:1fr 1fr">
-            <input value="10" />
-            <select><option>分钟</option><option selected>小时</option><option>天</option></select>
+    <!-- ============ 会话开关（按会话独立） ============ -->
+    <section class="panel" id="p-sessions">
+      <div class="card">
+        <h2>会话列表（记忆开关 + 收集进度）</h2>
+        <p class="desc">每个会话独立拥有记忆开关（默认开启）和收集计数。点击会话可查看其聊天框，开关在聊天框内切换。收集阈值为 10 轮。</p>
+        <div id="sessList"></div>
+      </div>
+      <div class="card" id="chatCard">
+        <div class="empty">点击上方任一会话查看聊天框。</div>
+      </div>
+    </section>
+
+    <!-- ============ 收集算法 ============ -->
+    <section class="panel" id="p-collect">
+      <div class="card">
+        <h2>收集算法</h2>
+        <p class="desc">每个会话按自己的轮数独立触发。例：设为 10 轮，A 聊 7 次、B 聊 5 次，两者都不触发；只有各自到 10 次才收集。</p>
+        <div class="grid2">
+          <div class="field"><label>触发轮数（每个会话）</label>
+            <div class="row"><input type="range" id="roundSlider" min="2" max="50" value="10" style="flex:1" oninput="roundChange(this.value)" /><span id="roundVal" style="min-width:52px;font-weight:600">10 轮</span></div></div>
+          <div class="field"><label>重新收集时带入的历史摘要条数</label><input value="5" /></div>
+        </div>
+        <div class="field" style="margin-top:12px"><label>收集提示词（可个性化）</label>
+          <textarea>请提取本轮会话中值得长期记住的事实、偏好、决策和进行中的项目。忽略寒暄与一次性闲聊。若上下文不足以判断用户真实意图，请返回“暂不记忆”。</textarea></div>
+        <div class="note"><b>“不记忆” ≠ 跳过：</b>判定无价值时不写入，游标不前移，内容保留，下次触发一并带入。</div>
+        <div class="note info"><b>归档补收集：</b>会话归档且开关开启时，对未收集的部分做一次收集（如设 10 轮、只聊 8 轮）。若这部分判定无价值，系统记录一条“该会话已归档，未收集内容已判定为无价值”，不会静默丢失。</div>
+      </div>
+      <div class="card">
+        <h2>模拟收集 / 归档</h2>
+        <p class="desc">选择会话与场景，看结果如何写入。</p>
+        <div class="grid2">
+          <div class="field"><label>会话</label><div id="ddSim"></div></div>
+          <div class="field"><label>场景</label><div id="ddScene"></div></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" onclick="simRun()">执行模拟</button></div>
+        <div class="card" style="margin-top:12px;background:#fcfcfd"><div id="simLog" class="muted">选择后点击“执行模拟”。</div></div>
+      </div>
+      <div class="card">
+        <h2>驳回 → 理解原因</h2>
+        <p class="desc">点击步骤查看说明。</p>
+        <div class="layers" id="rejLayers">
+          <div class="layer on" onclick="pickRej(0)"><div class="n">第 1 步</div><div class="t">记录驳回</div><div class="d">哪条、什么动作、原话、上下文</div></div>
+          <div class="arrow">→</div>
+          <div class="layer" onclick="pickRej(1)"><div class="n">第 2 步</div><div class="t">归因</div><div class="d">不准确 / 不需要 / 时机不对 / 越权</div></div>
+          <div class="arrow">→</div>
+          <div class="layer" onclick="pickRej(2)"><div class="n">第 3 步</div><div class="t">确定或追问</div><div class="d">足够则更新规则；不足则生成疑问</div></div>
+        </div>
+        <div class="card" style="margin-top:12px;background:#fcfcfd" id="rejView"></div>
+      </div>
+    </section>
+
+    <!-- ============ 记忆库 ============ -->
+    <section class="panel" id="p-memories">
+      <div class="card">
+        <h2>三层读取</h2>
+        <p class="desc">点击层级体验读取过程。第 1 层选类型 → 第 2 层看简介 → 第 3 层读细节。</p>
+        <div class="layers" id="readLayers">
+          <div class="layer on" onclick="pickLayer(0)"><div class="n">第 1 层</div><div class="t">选类型</div><div class="d">列出记忆类型</div></div>
+          <div class="arrow">→</div>
+          <div class="layer" onclick="pickLayer(1)"><div class="n">第 2 层</div><div class="t">看简介</div><div class="d">每条的一句话简介</div></div>
+          <div class="arrow">→</div>
+          <div class="layer" onclick="pickLayer(2)"><div class="n">第 3 层</div><div class="t">读细节</div><div class="d">仅相关条目读全文</div></div>
+        </div>
+        <div class="card" style="margin-top:12px;background:#fcfcfd" id="readView"></div>
+      </div>
+      <div class="card">
+        <h2>全部记忆（模拟）</h2>
+        <div class="row" style="margin-bottom:10px">
+          <div class="dd" id="ddMemScope" style="min-width:120px"></div>
+          <input id="memSearch" placeholder="搜索关键词…" oninput="renderMems()" style="flex:1;padding:7px 10px;border:1px solid var(--line);border-radius:8px;outline:none" />
+        </div>
+        <table><thead><tr><th>简介</th><th>类型</th><th>范围</th><th>来源会话</th></tr></thead><tbody id="memBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ 记忆图谱（ECharts 3D） ============ -->
+    <section class="panel" id="p-graph">
+      <div class="card">
+        <div class="row" style="margin-bottom:6px">
+          <h2 style="margin:0">记忆图谱（3D 向量视图）</h2>
+          <span class="pill blue">模拟数据 · 120 条</span>
+          <div class="seg" style="margin-left:auto" id="gSeg">
+            <span class="on" data-k="all">全部</span><span data-k="项目">项目</span><span data-k="偏好">偏好</span><span data-k="决策">决策</span><span data-k="进度">进度</span>
           </div>
-          <div class="hint">每隔此时间对比本地与数据库，发现不一致则以数据库为准覆盖本地</div></div>
-        <div class="field"><label>上次对比</label><input value="今天 13:20 · 一致" disabled /></div>
-      </div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn">立即对比并同步</button>
-        <span class="status" style="margin-left:auto"><span class="dot ok"></span>本地缓存与数据库一致</span>
-      </div>
-      <div class="note" style="margin-top:12px">
-        <b>敏感信息加密：</b>数据库密码、SMTP 授权码等凭据在写入数据库前加密，密钥保存在本机系统钥匙串，不随数据库同步明文。
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>数据表</h2>
-      <p class="desc">所有记忆与内核数据都存数据库。</p>
-      <table>
-        <thead><tr><th>表</th><th>用途</th><th>状态</th></tr></thead>
-        <tbody>
-          <tr><td><code>ai_messages</code></td><td>会话消息镜像（已有）</td><td><span class="pill green">就绪</span></td></tr>
-          <tr><td><code>ai_chat_histories</code></td><td>会话汇总（已有）</td><td><span class="pill green">就绪</span></td></tr>
-          <tr><td><code>sync_records</code></td><td>记录更新表：本地与库的同步情况</td><td><span class="pill amber">待建表</span></td></tr>
-          <tr><td><code>memories</code></td><td>记忆表：分组、分类、短期/长期</td><td><span class="pill amber">待建表</span></td></tr>
-          <tr><td><code>persona</code></td><td>人格 / 灵魂 / 规则（可版本化）</td><td><span class="pill gray">规划中</span></td></tr>
-          <tr><td><code>permissions</code></td><td>自主权限表：哪些可自主、哪些需确认</td><td><span class="pill gray">规划中</span></td></tr>
-        </tbody>
-      </table>
-      <div class="row" style="margin-top:10px"><button class="btn">一键建表（新增表）</button></div>
-    </div>
-
-    <!-- ---------- 记忆收集 ---------- -->
-    <div class="card">
-      <h2>记忆收集算法</h2>
-      <p class="desc">多少轮会话自动触发收集；触发时按提示词个性化收集。</p>
-      <div class="field" style="margin-bottom:12px"><label>触发条件：每</label>
-        <div class="slider-row"><input type="range" min="2" max="50" value="10" /><span class="val">10 轮</span></div></div>
-      <div class="field" style="margin-bottom:12px"><label>收集提示词（可个性化）</label>
-        <textarea>请提取本轮会话中值得长期记住的事实、偏好、决策和进行中的项目。忽略寒暄与一次性的闲聊。若上下文不足以判断用户真实意图，请返回“暂不记忆”。</textarea></div>
-      <div class="grid2">
-        <div class="field"><label>判断阈值（值得记忆的最低分）</label><input value="0.6" /></div>
-        <div class="field"><label>重新收集时带入的历史摘要条数</label><input value="5" /></div>
-      </div>
-      <div class="note" style="margin-top:12px">
-        <b>“不记忆” ≠ 跳过：</b>本轮判定无价值时不写入，但会话游标<b>不前移</b>。用户继续聊天后，下次触发会把未记忆的内容一并带入，等上下文足够再统一判断。
-      </div>
-      <div class="note" style="background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e;">
-        <b>游标规则：</b>本轮记忆成功 → 游标前移到最新消息，并把当前会话已有的记忆摘要一并作为上下文，避免重复。
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>收集模型</h2>
-      <p class="desc">选择 DSH 已配置好的模型，不单独配置 API Key。</p>
-      <div class="grid2">
-        <div class="field"><label>收集用模型</label><select><option>Claude Haiku 5.5（默认）</option><option>DeepSeek V3</option></select></div>
-        <div class="field"><label>内核思考用模型</label><select><option>Claude Haiku 5.5（默认）</option><option>DeepSeek R1</option></select></div>
-      </div>
-    </div>
-
-    <!-- ---------- 记忆库：三层读取 ---------- -->
-    <div class="card">
-      <h2>记忆读取（三层）</h2>
-      <p class="desc">读取记忆分三步，避免一次拉全量、节省上下文。</p>
-      <div class="layers">
-        <div class="layer"><div class="n">第 1 层</div><div class="t">选类型</div><div class="d">先列出记忆类型（如：偏好、项目、决策）</div></div>
-        <div class="arrow">→</div>
-        <div class="layer"><div class="n">第 2 层</div><div class="t">看简介</div><div class="d">读所选类型下每条记忆的一句话简介</div></div>
-        <div class="arrow">→</div>
-        <div class="layer"><div class="n">第 3 层</div><div class="t">读细节</div><div class="d">仅对相关条目读取完整内容</div></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>会话开关（每个会话框）</h2>
-      <p class="desc">开关只控制权限：开启才允许去数据库读记忆；关闭则完全不读。</p>
-      <div class="chat-mock">
-        <div class="bar">
-          <span class="muted">会话：优化连接失败重试机制</span>
-          <span class="row"><span class="muted">记忆</span><span class="toggle on"></span></span>
         </div>
-        <div class="bubble u">我们之前定的重试策略是什么？</div>
-        <div class="bubble a">开关开启 · 本会话首次沟通，已自动读取记忆（第1层：选类型 → 第2层：看简介 → 第3层：读细节）。</div>
-        <div class="muted" style="margin-top:6px">规则：首次沟通自动读取；若是中途才开启，需要用户主动说“用记忆”才读取。</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>记忆表结构（草案）</h2>
-      <table>
-        <thead><tr><th>字段</th><th>说明</th></tr></thead>
-        <tbody>
-          <tr><td><code>id</code></td><td>主键</td></tr>
-          <tr><td><code>session_id</code></td><td>来源会话</td></tr>
-          <tr><td><code>scope</code></td><td><span class="pill blue">short</span> 短期 / <span class="pill green">long</span> 长期</td></tr>
-          <tr><td><code>type</code> / <code>group</code></td><td>类型与分组（第1层读取依据）</td></tr>
-          <tr><td><code>summary</code></td><td>一句话简介（第2层）</td></tr>
-          <tr><td><code>content</code></td><td>完整内容（第3层）</td></tr>
-          <tr><td><code>cursor_msg_id</code></td><td>收集游标：本条记忆覆盖到哪条消息</td></tr>
-          <tr><td><code>created_at</code> / <code>updated_at</code></td><td>时间戳（按配置时区）</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- ---------- 人格 / 灵魂 / 规则 ---------- -->
-    <div class="card">
-      <h2>人格 / 灵魂 / 规则</h2>
-      <p class="desc">类似 OpenClaw / Hermes：人格可由内核根据记忆自行更新。</p>
-      <table>
-        <thead><tr><th>文件</th><th>内容</th><th>谁可以改</th></tr></thead>
-        <tbody>
-          <tr><td><span class="pill blue">人格</span></td><td>语气、称呼、表达风格</td><td>用户 / 内核（需确认）</td></tr>
-          <tr><td><span class="pill blue">灵魂</span></td><td>价值观、长期目标倾向</td><td>用户 / 内核（需确认）</td></tr>
-          <tr><td><span class="pill blue">规则</span></td><td>行为约束、工作习惯</td><td>用户 / 内核（需确认）</td></tr>
-        </tbody>
-      </table>
-      <div class="note" style="margin-top:12px">所有人格修改保留版本记录，可回滚。内核自动改写时默认需要你确认。</div>
-    </div>
-
-    <!-- ---------- 定时任务 ---------- -->
-    <div class="card">
-      <h2>定时任务</h2>
-      <p class="desc">让 Agent 定时执行指定事情，任务与执行结果存数据库。</p>
-      <table>
-        <thead><tr><th>任务</th><th>周期</th><th>上次</th><th>状态</th></tr></thead>
-        <tbody>
-          <tr><td>每日整理昨日会话要点</td><td>每天 09:00</td><td>今天 09:00</td><td><span class="pill green">运行中</span></td></tr>
-          <tr><td>周报草稿</td><td>每周五 17:00</td><td>上周五</td><td><span class="pill gray">已暂停</span></td></tr>
-        </tbody>
-      </table>
-      <div class="row" style="margin-top:10px"><button class="btn primary">+ 新建定时任务</button></div>
-    </div>
-
-    <!-- ---------- 内核 ---------- -->
-    <div class="card">
-      <h2>内核（定时思考）</h2>
-      <p class="desc">按固定节拍，让 Agent 思考三个哲学问题。节拍可配置。</p>
-      <div class="field" style="margin-bottom:12px"><label>思考节拍</label>
-        <select><option>每 30 分钟</option><option selected>每天 09:00 / 18:00</option><option>每小时</option></select></div>
-      <div class="kernel">
-        <div class="q">
-          <div class="big">我是谁？</div>
-          <div class="sub">更新人格、灵魂、规则</div>
-          <ul><li>读取当前人格/灵魂/规则</li><li>对照近期长期记忆</li><li>提出修改建议（需确认）</li></ul>
-          <div class="file">→ persona / soul / rules</div>
+        <p class="desc">每个点是一条记忆，越接近的语义越相近。拖动旋转、滚轮缩放、点击一个点弹出详情。（降维投影为近似，适合探索，不作精确检索依据。）</p>
+        <div class="gwrap">
+          <div id="gChart"></div>
+          <div class="gpop" id="gPop"><span class="x" onclick="closePop()">×</span><div id="gPopBody"></div></div>
         </div>
-        <div class="q">
-          <div class="big">我在哪？</div>
-          <div class="sub">做过什么，现在做到哪里了</div>
-          <ul><li>汇总近期做过的事</li><li>标记进行中 / 已完成</li><li>写入进度记录</li></ul>
-          <div class="file">→ memories (scope=short, type=progress)</div>
-        </div>
-        <div class="q">
-          <div class="big">我要干什么？</div>
-          <div class="sub">判断是否主动执行下一步</div>
-          <ul><li>根据进度与权限判断下一步</li><li>可自主 → 直接执行</li><li>需确认 → 问用户</li></ul>
-          <div class="file">→ permissions + scheduled tasks</div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" onclick="gReset()">重置视角</button>
+          <button class="btn" onclick="gToggleRotate(this)">暂停自动旋转</button>
+          <span class="muted">点击点：弹出详情与最近邻</span>
         </div>
       </div>
-      <div class="row" style="margin-top:12px"><button class="btn">立即思考一次</button><span class="muted">上次：今天 09:00 · 结论：继续重试机制任务</span></div>
-    </div>
+    </section>
 
-    <!-- ---------- 权限 ---------- -->
-    <div class="card">
-      <h2>自主权限（学习式）</h2>
-      <p class="desc">初始全部需确认；你确认后会被记入权限表，同类动作下次不再重复确认。可在此撤销。</p>
-      <table>
-        <thead><tr><th>动作</th><th>当前策略</th><th>来源</th><th>操作</th></tr></thead>
-        <tbody>
-          <tr><td>读取记忆（只读）</td><td><span class="perm-ok">✓ 自主执行</span></td><td class="muted">你在 3 次会话中确认</td><td><button class="btn ghost">撤销</button></td></tr>
-          <tr><td>写入新的长期记忆</td><td><span class="perm-ask">? 需确认</span></td><td class="muted">默认</td><td><button class="btn ghost">设为自主</button></td></tr>
-          <tr><td>修改人格 / 规则</td><td><span class="perm-ask">? 需确认</span></td><td class="muted">默认</td><td><button class="btn ghost">设为自主</button></td></tr>
-          <tr><td>执行定时任务（已授权类）</td><td><span class="perm-ask">? 需确认</span></td><td class="muted">默认</td><td><button class="btn ghost">设为自主</button></td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- ---------- 驳回理解 ---------- -->
-    <div class="card">
-      <h2>驳回 / 不满意 → 理解原因</h2>
-      <p class="desc">用户拒绝某条记忆、某次内核建议或某个动作时，系统必须先弄清“为什么”，而不是只记一个“否”。</p>
-      <div class="layers">
-        <div class="layer"><div class="n">第 1 步</div><div class="t">记录驳回</div><div class="d">保存：哪一条、什么动作、用户原话、当时上下文</div></div>
-        <div class="arrow">→</div>
-        <div class="layer"><div class="n">第 2 步</div><div class="t">归因</div><div class="d">判断原因：不准确 / 不需要 / 时机不对 / 越权 / 其它</div></div>
-        <div class="arrow">→</div>
-        <div class="layer"><div class="n">第 3 步</div><div class="t">确定 or 提问</div><div class="d">把握足够 → 更新规则；不确定 → 生成疑问，等用户回答</div></div>
-      </div>
-      <table style="margin-top:12px">
-        <thead><tr><th>驳回对象</th><th>用户原话（示例）</th><th>系统归因</th><th>处理</th></tr></thead>
-        <tbody>
-          <tr><td>记忆收集：一条“长期偏好”</td><td>“这不是我的偏好，只是临时的”</td><td><span class="pill amber">时效性误判</span></td><td>降级为短期记忆；收集规则加入“临时指令不入长期”</td></tr>
-          <tr><td>内核建议：修改人格</td><td>“语气别这么正式”</td><td><span class="pill blue">风格偏好</span></td><td>直接更新人格语气，记版本</td></tr>
-          <tr><td>自主动作：自动发送周报</td><td>“先别发，我还没看”</td><td><span class="pill amber">时机不对</span></td><td>撤销自主权限，改为“发送前确认”</td></tr>
-          <tr><td>记忆收集：某段对话</td><td>“我当时没说这个”</td><td><span class="pill gray">无法判断</span></td><td><b>生成疑问</b>，进入「疑问」列表等你回答</td></tr>
-        </tbody>
-      </table>
-      <div class="note" style="margin-top:12px">“不满意”不是简单的反向标签：系统会把归因结果写进规则，同类场景下次自动避开同样的错误。</div>
-    </div>
-
-    <!-- ---------- 疑问 ---------- -->
-    <div class="card" id="questions">
-      <div class="inbox-head">
-        <h2 style="margin:0">疑问收件箱</h2>
-        <span class="pill amber">3 待回答</span>
-        <div class="seg" style="margin-left:auto"><span class="on">待回答</span><span>已回答</span><span>已归档</span></div>
-      </div>
-      <p class="desc">后台需要你判断的事情都会集中在这里。系统不会替你猜答案，回答后自动回填到对应的记忆、权限或规则。</p>
-
-      <div class="qcard urgent">
-        <div class="top"><span class="pill blue">记忆收集</span><span>会话「优化连接失败重试机制」· 刚刚</span><span class="remind" style="margin-left:auto">超过设定时间未答将发邮件提醒</span></div>
-        <div class="q">你说的“都按这个来”，指的是指数退避还是固定间隔？</div>
-        <div class="why">我需要知道重试策略，才能把它记入长期规则；不确定就不会写入。</div>
-        <div class="opts"><span class="opt">指数退避</span><span class="opt">固定间隔</span><span class="opt">先不记，等我说</span></div>
-        <div class="freeanswer"><input placeholder="或者用你自己的话回答…" /><button class="btn primary">提交回答</button></div>
-      </div>
-
-      <div class="qcard">
-        <div class="top"><span class="pill blue">内核 · 我要干什么</span><span>今天 09:00 · 已等待 9 小时</span></div>
-        <div class="q">周报草稿已生成，是否现在发送？（你上次驳回过“自动发送”）</div>
-        <div class="why">这次会沿用你的驳回原因：发送前需要你确认。</div>
-        <div class="opts"><span class="opt">现在发送</span><span class="opt sel">先不发</span><span class="opt">明天再问</span></div>
-      </div>
-
-      <div class="qcard">
-        <div class="top"><span class="pill blue">驳回归因</span><span>昨天 21:10 · 已回答</span><span class="pill green" style="margin-left:auto">已回填规则</span></div>
-        <div class="q">你拒绝了“长期偏好”的记忆，我判断为“临时指令”，对吗？</div>
-        <div class="why">回答：<b>对</b> → 已把“临时指令不入长期”加入收集规则。</div>
-      </div>
-    </div>
-
-    <!-- ---------- 通知管理 ---------- -->
-    <div class="card">
-      <h2>通知管理</h2>
-      <p class="desc">疑问长时间未回答时，通过已启用的渠道提醒你。渠道可扩展，目前先启用邮件。</p>
-      <div class="chan">
-        <div><div class="nm">📧 邮件</div><div class="ds">SMTP 发送</div></div>
-        <div class="grid2" style="grid-template-columns:1fr 1fr">
-          <div class="field"><label>收件邮箱</label><input value="mingyang@example.com" /></div>
-          <div class="field"><label>SMTP 服务器</label><input value="smtp.example.com:465" />
-            <div class="hint">SMTP 授权码以加密形式保存</div></div>
+    <!-- ============ 疑问 ============ -->
+    <section class="panel" id="p-questions">
+      <div class="card">
+        <h2>提醒设置</h2>
+        <p class="desc">超时未答时通过通知渠道提醒，只说明“有几条待回答”。</p>
+        <div class="grid3">
+          <div class="field"><label>首次提醒：超过</label><div class="fld-row"><input value="24" /><div class="dd" data-dd="h"></div></div></div>
+          <div class="field"><label>之后每隔</label><div class="fld-row"><input value="1" /><div class="dd" data-dd="d"></div></div></div>
+          <div class="field"><label>最多提醒次数</label><input value="3" /></div>
         </div>
-        <div class="row"><span class="toggle on"></span><button class="btn">发送测试</button></div>
       </div>
-      <div class="chan">
-        <div><div class="nm">💬 其它渠道</div><div class="ds">二期（企业微信 / 钉钉 / 飞书 等）</div></div>
-        <div class="muted">预留统一接口，新增渠道无需改动提醒逻辑</div>
-        <div class="row"><span class="toggle"></span></div>
-      </div>
-      <div class="field" style="margin-top:14px"><label>提醒策略</label>
-        <div class="grid2" style="grid-template-columns:1fr 1fr 1fr">
-          <div><div class="hint" style="margin:0 0 4px">首次提醒：未回答超过</div>
-            <div class="grid2" style="grid-template-columns:1fr 1fr"><input value="24" /><select><option>分钟</option><option selected>小时</option><option>天</option></select></div></div>
-          <div><div class="hint" style="margin:0 0 4px">之后每隔</div>
-            <div class="grid2" style="grid-template-columns:1fr 1fr"><input value="1" /><select><option>分钟</option><option>小时</option><option selected>天</option></select></div></div>
-          <div><div class="hint" style="margin:0 0 4px">最多提醒次数</div><input value="3" /></div>
+      <div class="card">
+        <div class="row" style="margin-bottom:6px">
+          <h2 style="margin:0">疑问收件箱</h2><span class="pill amber" id="qPending">3 待回答</span>
+          <div class="seg" style="margin-left:auto" id="qSeg"><span class="on" data-f="pending">待回答</span><span data-f="answered">已回答</span><span data-f="archived">已归档</span></div>
         </div>
-        <div class="hint" style="font-size:11.5px;color:var(--sub);margin-top:4px">提醒只说明“有几条疑问待回答”，不替你作答。所有提醒间隔与次数均可自行设置，设置保存到数据库。</div>
+        <p class="desc">后台需要你判断的事情集中在这里。系统不替你猜答案；未答超时只提醒，且支持多轮追问细节。</p>
+        <div id="qList"></div>
       </div>
-    </div>
+      
+    </section>
 
-    <!-- ---------- 疑问表结构 ---------- -->
-    <div class="card">
-      <h2>疑问表结构（草案 <code>questions</code>）</h2>
-      <table>
-        <thead><tr><th>字段</th><th>说明</th></tr></thead>
-        <tbody>
-          <tr><td><code>id</code></td><td>主键</td></tr>
-          <tr><td><code>source</code></td><td>来源：memory_collect / kernel / reject_reason / scheduled</td></tr>
-          <tr><td><code>related_ref</code></td><td>关联对象（记忆 id / 会话 id / 任务 id）</td></tr>
-          <tr><td><code>question</code> / <code>options</code></td><td>问题正文与可选项（JSON）</td></tr>
-          <tr><td><code>status</code></td><td>pending / answered / archived</td></tr>
-          <tr><td><code>answer</code> / <code>apply_to</code></td><td>用户回答 / 回填目标（如 rules、permissions）</td></tr>
-          <tr><td><code>created_at</code> / <code>answered_at</code></td><td>时间戳（按配置时区）</td></tr>
-        </tbody>
-      </table>
-    </div>
+    <!-- ============ 人格 ============ -->
+    <section class="panel" id="p-persona">
+      <div class="card">
+        <h2>人格 / 灵魂 / 规则</h2>
+        <p class="desc">修改会产生新版本可回滚；内核建议的修改需确认。</p>
+        <div class="grid3" id="personaTabs">
+          <div class="opt sel" onclick="pickPersona(this,'persona')">人格：语气与称呼</div>
+          <div class="opt" onclick="pickPersona(this,'soul')">灵魂：价值观</div>
+          <div class="opt" onclick="pickPersona(this,'rules')">规则：行为约束</div>
+        </div>
+        <div class="field" style="margin-top:12px"><textarea id="personaText" style="min-height:120px"></textarea></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" onclick="savePersona()">保存为新版本</button>
+          <button class="btn" onclick="toast('已回滚到上一版（模拟）')">回滚</button>
+          <span class="muted">当前版本 v3</span>
+        </div>
+      </div>
+    </section>
 
+    <!-- ============ 定时任务 ============ -->
+    <section class="panel" id="p-tasks">
+      <div class="card">
+        <h2>定时任务</h2>
+        <p class="desc">让 Agent 定时执行指定事情。可暂停、恢复、删除。</p>
+        <table><thead><tr><th>任务</th><th>周期</th><th>上次</th><th>状态</th><th>操作</th></tr></thead><tbody id="taskBody"></tbody></table>
+        <div class="row" style="margin-top:10px"><button class="btn primary" onclick="addTask()">+ 新建定时任务</button></div>
+      </div>
+    </section>
+
+    <!-- ============ 内核 ============ -->
+    <section class="panel" id="p-kernel">
+      <div class="card">
+        <h2>内核（定时思考）</h2>
+        <p class="desc">按固定节拍思考三个问题。</p>
+        <div class="grid2">
+          <div class="field"><label>节拍方式</label><div class="dd" id="ddK"></div></div>
+          <div class="field"><label>时刻 / 间隔</label><input value="09:00, 18:00" /></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" onclick="runKernel()">立即思考一次</button><span class="muted" id="kLast">上次：今天 09:00 · 继续重试机制任务</span></div>
+      </div>
+      <div class="grid3" style="margin-bottom:14px">
+        <div class="card" style="margin:0;cursor:pointer" onclick="kDetail('who')"><div style="font-size:15px;font-weight:700;color:var(--brand)">我是谁？</div><div class="muted">更新人格、灵魂、规则</div></div>
+        <div class="card" style="margin:0;cursor:pointer" onclick="kDetail('where')"><div style="font-size:15px;font-weight:700;color:var(--brand)">我在哪？</div><div class="muted">做过什么，做到哪里了</div></div>
+        <div class="card" style="margin:0;cursor:pointer" onclick="kDetail('next')"><div style="font-size:15px;font-weight:700;color:var(--brand)">我要干什么？</div><div class="muted">判断是否主动执行下一步</div></div>
+      </div>
+      <div class="card" id="kDetail"><div class="empty">点击上方三个问题查看思考结果（模拟）。</div></div>
+    </section>
+
+    <!-- ============ 权限 ============ -->
+    <section class="panel" id="p-perm">
+      <div class="card">
+        <h2>自主权限（学习式）</h2>
+        <p class="desc">初始全部需确认。你确认过的动作会记录，同类不再询问，可随时撤销。</p>
+        <table><thead><tr><th>动作</th><th>策略</th><th>来源</th><th>操作</th></tr></thead><tbody id="permBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ 通知 ============ -->
+    <section class="panel" id="p-notify">
+      <div class="card">
+        <h2>通知渠道</h2>
+        <p class="desc">渠道可扩展，目前先启用邮件（SMTP）。</p>
+        <table>
+          <thead><tr><th>渠道</th><th>状态</th><th>配置</th><th>启用</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>📧 邮件（SMTP）</td>
+              <td><span class="status"><span class="dot ok" id="mailDot"></span><span id="mailState">已启用</span></span></td>
+              <td><div class="grid2" style="grid-template-columns:1fr 1fr">
+                <div class="field"><label>收件邮箱</label><input value="mingyang@example.com" /></div>
+                <div class="field"><label>SMTP 服务器</label><input value="smtp.example.com:465" /><div class="hint">授权码加密保存</div></div></div></td>
+              <td><span class="toggle on" id="mailToggle" onclick="toggleMail()"></span></td>
+            </tr>
+            <tr><td>💬 其它渠道</td><td><span class="pill gray">二期</span></td><td class="muted">企业微信 / 钉钉 / 飞书</td><td><span class="toggle"></span></td></tr>
+          </tbody>
+        </table>
+        <div class="row" style="margin-top:12px"><button class="btn" onclick="sendTestMail()">发送测试邮件</button><span class="muted" id="mailMsg"></span></div>
+      </div>
+      <div class="card">
+        <h2>通知记录（模拟）</h2>
+        <table><thead><tr><th>时间</th><th>渠道</th><th>内容</th><th>结果</th></tr></thead><tbody>
+          <tr><td>今天 09:00</td><td>邮件</td><td>你有 3 条疑问待回答</td><td><span class="pill green">已送达</span></td></tr>
+          <tr><td>昨天 21:10</td><td>邮件</td><td>你有 1 条疑问待回答</td><td><span class="pill green">已送达</span></td></tr>
+          <tr><td>前天 10:02</td><td>邮件</td><td>你有 2 条疑问待回答</td><td><span class="pill red">失败 · 已重试</span></td></tr>
+        </tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ 数据库与设置 ============ -->
+    <section class="panel" id="p-db">
+      <div class="card">
+        <h2>数据库连接</h2>
+        <p class="desc">通过适配器接入，支持 MySQL / PostgreSQL / SQLite / SQL Server，业务代码不写死 SQL。</p>
+        <div class="grid2">
+          <div class="field"><label>数据库类型</label><div class="dd" id="ddDb"></div></div>
+          <div class="field"><label>时区</label><input value="+08:00" /></div>
+          <div class="field"><label>主机</label><input value="127.0.0.1" /></div>
+          <div class="field"><label>端口</label><input value="3306" /></div>
+          <div class="field"><label>用户名</label><input value="memory_app" /></div>
+          <div class="field"><label>密码（加密保存）</label><input type="password" value="secret123" /><div class="hint">写入前加密，密钥在本机钥匙串</div></div>
+          <div class="field" style="grid-column:span 2"><label>库名</label><input value="agent" /></div>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" onclick="fakeTest(this)">测试连接</button>
+          <button class="btn" onclick="toast('表结构检查通过（模拟）')">检查 / 建表</button>
+          <button class="btn primary" onclick="toast('设置已保存到本地（模拟）')">保存</button>
+          <span class="status" style="margin-left:auto"><span class="dot ok"></span>连接成功，表已就绪</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>插件设置（本地为准，数据库为副本）</h2>
+        <p class="desc">所有修改先写本地并立即生效；按间隔同步到数据库。两端同时修改同一项时，按最后修改时间取较新的。</p>
+        <div class="grid2">
+          <div class="field"><label>同步间隔</label><div class="fld-row"><input value="10" /><div class="dd" data-dd="sync"></div></div></div>
+          <div class="field"><label>上次推送</label><input value="今天 13:20 · 成功（模拟）" disabled /></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" onclick="toast('已推送到数据库（模拟）')">立即推送</button>
+          <button class="btn" onclick="toast('已从数据库拉取（模拟）')">从数据库拉取</button>
+          <span class="status" style="margin-left:auto"><span class="dot ok"></span>本地与数据库一致</span>
+        </div>
+        <div class="note info">敏感信息（数据库密码、SMTP 授权码）加密存储，密钥在本机钥匙串。</div>
+      </div>
+
+      <div class="card">
+        <h2>设置表（<code>settings</code>）字段</h2>
+        <table><thead><tr><th>字段</th><th>说明</th></tr></thead><tbody>
+          <tr><td><code>sync_interval</code></td><td>同步间隔（数值 + 单位）</td></tr>
+          <tr><td><code>collect_rounds</code></td><td>每个会话的收集轮数（默认 10）</td></tr>
+          <tr><td><code>collect_prompt</code></td><td>收集提示词</td></tr>
+          <tr><td><code>remind_policy</code></td><td>首次提醒时长、重复间隔、最多次数</td></tr>
+          <tr><td><code>notify_channels</code></td><td>启用的通知渠道与其加密配置引用</td></tr>
+          <tr><td><code>kernel_schedule</code></td><td>内核节拍（间隔或固定时刻）</td></tr>
+          <tr><td><code>updated_at</code></td><td>最后修改时间（用于同步冲突比较）</td></tr>
+        </tbody></table>
+      </div>
+
+      <div class="card">
+        <h2>数据表</h2>
+        <table><thead><tr><th>表</th><th>用途</th><th>状态</th></tr></thead><tbody>
+          <tr><td><code>ai_messages</code> / <code>ai_chat_histories</code></td><td>会话镜像（已有）</td><td><span class="pill green">就绪</span></td></tr>
+          <tr><td><code>settings</code></td><td>插件设置</td><td><span class="pill amber">待建表</span></td></tr>
+          <tr><td><code>memories</code></td><td>记忆（分组、分类、短长期、向量列预留）</td><td><span class="pill amber">待建表</span></td></tr>
+          <tr><td><code>memory_collect_state</code></td><td>每个会话的收集计数、游标、待带入内容</td><td><span class="pill amber">待建表</span></td></tr>
+          <tr><td><code>questions</code> / <code>question_messages</code></td><td>疑问及多轮追问线程</td><td><span class="pill amber">待建表</span></td></tr>
+          <tr><td><code>notifications</code></td><td>通知日志</td><td><span class="pill amber">待建表</span></td></tr>
+          <tr><td><code>sync_records</code></td><td>同步记录</td><td><span class="pill amber">待建表</span></td></tr>
+        </tbody></table>
+        <div class="row" style="margin-top:10px"><button class="btn primary" onclick="toast('新增表已创建（模拟）')">一键建表</button></div>
+      </div>
+    </section>
   </main>
 </div>
+
+<div class="modal-mask" id="modal"><div class="modal" id="modalBody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts-gl@2/dist/echarts-gl.min.js"></script>
+<script>
+/* ===== 工具 ===== */
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(window._tt);window._tt=setTimeout(()=>t.classList.remove('show'),1800)}
+function fakeTest(b){b.disabled=true;b.textContent='测试中…';setTimeout(()=>{b.disabled=false;b.textContent='测试连接';toast('连接成功（模拟）')},700)}
+
+/* ===== 自定义下拉组件（替代原生 select） ===== */
+function dropdown(el,opts,value,onChange){
+  el.classList.add('dd');
+  const cur=opts.find(o=>o.v===value)||opts[0];
+  el.innerHTML=`<button type="button" class="dd-btn"><span>${cur.l}</span></button>
+    <div class="dd-menu">${opts.map(o=>`<div class="dd-opt${o.v===cur.v?' sel':''}" data-v="${o.v}">${o.l}</div>`).join('')}</div>`;
+  const btn=el.querySelector('.dd-btn');
+  btn.addEventListener('click',e=>{e.stopPropagation();document.querySelectorAll('.dd.open').forEach(d=>{if(d!==el)d.classList.remove('open')});el.classList.toggle('open')});
+  el.querySelectorAll('.dd-opt').forEach(o=>o.addEventListener('click',e=>{
+    e.stopPropagation();const v=o.dataset.v;const sel=opts.find(x=>String(x.v)===v);
+    el.querySelectorAll('.dd-opt').forEach(x=>x.classList.toggle('sel',x===o));
+    btn.querySelector('span').textContent=sel.l;el.classList.remove('open');
+    if(onChange)onChange(sel.v);
+  }));
+  return el;
+}
+document.addEventListener('click',()=>document.querySelectorAll('.dd.open').forEach(d=>d.classList.remove('open')));
+
+/* 初始化所有下拉 */
+dropdown(document.getElementById('ddDb'),[{v:'mysql',l:'MySQL'},{v:'pg',l:'PostgreSQL'},{v:'sqlite',l:'SQLite'},{v:'mssql',l:'SQL Server'}],'mysql');
+dropdown(document.getElementById('ddK'),[{v:'time',l:'固定时刻'},{v:'int',l:'固定间隔'}],'time');
+document.querySelectorAll('[data-dd="h"]').forEach(e=>dropdown(e,[{v:'m',l:'分钟'},{v:'h',l:'小时'},{v:'d',l:'天'}],'h'));
+document.querySelectorAll('[data-dd="d"]').forEach(e=>dropdown(e,[{v:'m',l:'分钟'},{v:'h',l:'小时'},{v:'d',l:'天'}],'d'));
+document.querySelectorAll('[data-dd="sync"]').forEach(e=>dropdown(e,[{v:'m',l:'分钟'},{v:'h',l:'小时'},{v:'d',l:'天'}],'h'));
+dropdown(document.getElementById('ddMemScope'),[{v:'all',l:'全部'},{v:'short',l:'短期'},{v:'long',l:'长期'}],'all',()=>renderMems());
+
+/* ===== 标签 ===== */
+document.querySelectorAll('#tabs .t').forEach(t=>t.addEventListener('click',()=>go(t.dataset.p)));
+function go(p){
+  document.querySelectorAll('#tabs .t').forEach(t=>t.classList.toggle('active',t.dataset.p===p));
+  document.querySelectorAll('.panel').forEach(s=>s.classList.toggle('active',s.id==='p-'+p));
+  if(p==='graph') setTimeout(()=>{if(gChart){gChart.resize();}},50);
+}
+
+/* 疑问数据（需先于 renderSess 声明） */
+let qs=[
+  {id:1,st:'pending',src:'记忆收集',ctx:'会话「优化连接失败重试机制」· 刚刚',q:'你说的“都按这个来”，指的是指数退避还是固定间隔？',why:'我需要知道重试策略，才能记入长期规则；不确定就不写入。',opts:['指数退避','固定间隔','先不记，等我说'],urgent:true,thread:[]},
+  {id:2,st:'pending',src:'内核 · 我要干什么',ctx:'今天 09:00 · 已等待 9 小时',q:'周报草稿已生成，是否现在发送？（你上次驳回过“自动发送”）',why:'沿用你的驳回原因：发送前需要你确认。',opts:['现在发送','先不发','明天再问'],thread:[]},
+  {id:3,st:'answered',src:'驳回归因',ctx:'昨天 21:10',q:'你拒绝了“长期偏好”的记忆，我判断为“临时指令”，对吗？',answer:'对',applied:'已回填：收集规则新增“临时指令不入长期”',thread:[]}
+];
+
+/* ===== 会话（按会话独立：开关默认开启 + 收集计数） ===== */
+const ROUNDS={v:10};
+let sessions=[
+  {id:'s1',name:'优化连接失败重试机制',turns:4,mem:true,arch:false,pending:0,noval:0,chat:[
+    ['u','我们之前定的重试策略是什么？'],['a','上次讨论到指数退避，你还没确认最终参数。']]},
+  {id:'s2',name:'dsh-storage 设置页改版',turns:10,mem:true,arch:false,pending:0,noval:0,chat:[
+    ['u','设置页要把记忆放到左上角。'],['a','已记录为设置导航置顶。']]},
+  {id:'s3',name:'Brainstorm connector plugin',turns:7,mem:true,arch:false,pending:0,noval:0,chat:[
+    ['u','插件的 connector 怎么接？'],['a','先定 spec，再做计划。']]},
+  {id:'s4',name:'周报草稿',turns:8,mem:false,arch:true,pending:0,noval:1,chat:[
+    ['u','周报写一下本周进展。'],['a','已生成草稿。']]}
+];
+function sessMeta(s){
+  if(s.arch) return {txt:'已归档',cls:'gray'};
+  return {txt:s.mem?'记忆开启':'记忆关闭',cls:s.mem?'green':'gray'};
+}
+function renderSess(){
+  document.getElementById('sessList').innerHTML=sessions.map(s=>{
+    const m=sessMeta(s);const pct=Math.min(100,Math.round((s.turns%ROUNDS.v)/ROUNDS.v*100));
+    const left=ROUNDS.v-(s.turns%ROUNDS.v);
+    return `<div class="sess ${s.arch?'arch':''}" onclick="openSess('${s.id}')" style="cursor:pointer">
+      <div><div class="nm">${s.name}</div><div class="muted">已聊 ${s.turns} 轮 · 距下次收集还差 ${left} 轮 · 未收集 ${s.turns%ROUNDS.v} 轮</div></div>
+      <div class="progress" style="min-width:140px"><span style="width:${pct}%"></span></div>
+      <span class="pill ${m.cls}">${m.txt}</span>
+      <span class="muted">${s.noval?'无价值记录 '+s.noval+' 条':''}</span></div>`;
+  }).join('');
+  document.getElementById('navBadge').textContent=pendingCount();
+}
+function pendingCount(){return (typeof qs!=='undefined'?qs:[]).filter(q=>q.st==='pending').length}
+let curSess=null;
+function openSess(id){
+  curSess=sessions.find(x=>x.id===id);
+  const s=curSess;
+  document.getElementById('chatCard').innerHTML=`<h2>聊天框：${s.name}</h2>
+    <p class="desc">记忆开关在聊天框内，只对当前会话生效，默认开启。</p>
+    <div class="chat">
+      <div class="bar"><span class="muted">会话：${s.name}${s.arch?' · 已归档':''}</span>
+        <span class="memchip ${s.mem?'on':''}" id="chip" onclick="toggleMem()">${s.mem?'● 记忆开启':'○ 记忆关闭'}</span></div>
+      <div class="body">${s.chat.map(([r,t])=>`<div class="bubble ${r==='u'?'u':'a'}">${t}</div>`).join('')}</div>
+      <div class="foot">
+        <span class="muted">已聊 ${s.turns} 轮 · 收集进度 ${s.turns%ROUNDS.v}/${ROUNDS.v}</span>
+        <button class="btn" onclick="sendTurn()" ${s.arch?'disabled':''}>模拟再聊一轮</button>
+        <button class="btn danger" style="margin-left:auto" onclick="archiveSess()" ${s.arch?'disabled':''}>归档会话</button>
+      </div>
+    </div>
+    <div class="note info" id="sessNote" style="display:none"></div>`;
+}
+function toggleMem(){
+  curSess.mem=!curSess.mem;openSess(curSess.id);renderSess();
+  toast(curSess.mem?'本会话记忆已开启':'本会话记忆已关闭，不再收集');
+}
+function sendTurn(){
+  curSess.turns++;
+  if(curSess.turns%ROUNDS.v===0 && curSess.mem){
+    showNote(`✅ 「${curSess.name}」已到 ${ROUNDS.v} 轮，触发收集。`);
+  }
+  openSess(curSess.id);renderSess();
+}
+function archiveSess(){
+  const s=curSess;
+  const pending=s.turns%ROUNDS.v;
+  if(s.mem && pending>0){
+    // 归档补收集：未收集的部分（如 8 轮）做一次收集
+    if(s.id==='s1'){
+      s.noval+=1;
+      showNote(`📦 已归档。未收集的 ${pending} 轮判定为：无价值。已记录：“该会话已归档，未收集内容已判定为无价值”。`);
+    }else{
+      showNote(`📦 已归档。未收集的 ${pending} 轮已做一次补收集，提取 1 条记忆。`);
+    }
+  }else{
+    showNote('📦 已归档。');
+  }
+  s.arch=true;s.mem=false;openSess(s.id);renderSess();
+}
+function showNote(t){const n=document.getElementById('sessNote');if(n){n.style.display='block';n.textContent=t}}
+renderSess();
+
+/* ===== 收集模拟 ===== */
+dropdown(document.getElementById('ddSim'),sessions.map(s=>({v:s.id,l:s.name})),'s1');
+dropdown(document.getElementById('ddScene'),[{v:'remember',l:'到达轮数：记忆'},{v:'skip',l:'到达轮数：暂不记忆（游标不动）'},{v:'unsure',l:'驳回待理解：生成疑问'},{v:'arch',l:'归档补收集（未满部分）'}],'remember');
+let simSess='s1',simScene='remember';
+document.getElementById('ddSim').addEventListener('click',()=>{simSess=document.querySelector('#ddSim .dd-btn span').textContent==='优化连接失败重试机制'?'s1':simSess});
+function simRun(){
+  const sel=document.querySelector('#ddSim .dd-opt.sel');const sc=document.querySelector('#ddScene .dd-opt.sel');
+  const sid=sel?sel.dataset.v:'s1';const scene=sc?sc.dataset.v:'remember';
+  const s=sessions.find(x=>x.id===sid);
+  const txt={
+    remember:`✅ 「${s.name}」记忆成功：提取 2 条（长期偏好 + 进行中项目）。游标前移到最新消息，并带入该会话已有摘要。`,
+    skip:`⏸ 「${s.name}」暂不记忆：上下文不足以判断用户意图。游标不前移，内容保留，下次一并带入。这不是跳过。`,
+    unsure:`❓ 「${s.name}」驳回待理解：无法判断原因，已生成一条疑问，等你回答后再更新规则。`,
+    arch:s.mem?`📦 「${s.name}」归档补收集：未收集部分已处理。`:`⚠️ 「${s.name}」记忆已关闭，不收集。`
+  };
+  document.getElementById('simLog').textContent=txt[scene];
+}
+
+/* ===== 收集轮数（滑块） ===== */
+function roundChange(v){ROUNDS.v=+v;document.getElementById('roundVal').textContent=v+' 轮';renderSess()}
+
+/* ===== 驳回 / 三层读取 ===== */
+const rejInfo=[
+  '第 1 步：记录驳回对象、动作、用户原话与当时上下文。',
+  '第 2 步：归因为：不准确 / 不需要 / 时机不对 / 越权 / 无法判断。',
+  '第 3 步：归因明确则更新规则；不确定则生成疑问，等你回答并可多轮追问。'
+];
+function pickRej(i){document.querySelectorAll('#rejLayers .layer').forEach((l,j)=>l.classList.toggle('on',j===i));document.getElementById('rejView').textContent=rejInfo[i]}
+pickRej(0);
+const layerInfo=[
+  '第 1 层：先列出类型（偏好 3、项目 5、决策 2），只读类型名。',
+  '第 2 层：读所选类型下每条的一句话简介。',
+  '第 3 层：仅对相关条目读取全文。'
+];
+function pickLayer(i){document.querySelectorAll('#readLayers .layer').forEach((l,j)=>l.classList.toggle('on',j===i));document.getElementById('readView').textContent=layerInfo[i]}
+pickLayer(0);
+
+/* ===== 记忆库 ===== */
+const mems=[
+  {s:'short',type:'项目',sum:'连接失败重试机制：指数退避',src:'优化连接失败重试机制'},
+  {s:'long',type:'偏好',sum:'回答偏好简洁，先给结论',src:'多个会话'},
+  {s:'long',type:'决策',sum:'数据库采用适配器模式',src:'记忆与内核设计'},
+  {s:'short',type:'进度',sum:'周报草稿已生成，待确认',src:'内核思考'},
+  {s:'long',type:'偏好',sum:'临时指令不入长期记忆（驳回后归因）',src:'驳回归因'}
+];
+function renderMems(){
+  const sc=document.querySelector('#ddMemScope .dd-opt.sel');const f=sc?sc.dataset.v:'all';
+  const q=document.getElementById('memSearch').value.trim();
+  const rows=mems.filter(m=>(f==='all'||m.s===f)&&(!q||m.sum.includes(q)||m.type.includes(q)));
+  document.getElementById('memBody').innerHTML=rows.length?rows.map(m=>`<tr><td>${m.sum}</td><td>${m.type}</td><td><span class="pill ${m.s==='long'?'green':'blue'}">${m.s==='long'?'长期':'短期'}</span></td><td class="muted">${m.src}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">没有匹配的记忆</td></tr>';
+}
+renderMems();
+
+/* ===== 疑问（多轮追问线程） ===== */
+
+let qFilter='pending';
+document.querySelectorAll('#qSeg span').forEach(s=>s.addEventListener('click',()=>{
+  document.querySelectorAll('#qSeg span').forEach(x=>x.classList.toggle('on',x===s));qFilter=s.dataset.f;renderQ();
+}));
+function renderQ(){
+  const list=qs.filter(q=>q.st===qFilter);const pend=pendingCount();
+  document.getElementById('qCount').textContent=pend;document.getElementById('navBadge').textContent=pend;
+  document.getElementById('qPending').textContent=pend+' 待回答';
+  if(!list.length){document.getElementById('qList').innerHTML='<div class="empty">这里没有内容 ✨</div>';return}
+  document.getElementById('qList').innerHTML=list.map(q=>{
+    const head=`<div class="top"><span class="pill blue">${q.src}</span><span>${q.ctx}</span>${q.urgent&&q.st==='pending'?'<span class="pill amber" style="margin-left:auto">需尽快回答</span>':''}</div>`;
+    const thread=q.thread.length?`<div class="thread">${q.thread.map(m=>`<div class="tmsg ${m[0]==='me'?'me':'sys'}">${m[1]}</div>`).join('')}</div>`:'';
+    if(q.st==='pending'){
+      return `<div class="qcard ${q.urgent?'urgent':''}">${head}<div class="q">${q.q}</div><div class="why">${q.why}</div>${thread}
+        <div class="opts">${q.opts.map(o=>`<span class="opt" onclick="pickOpt(${q.id},this)">${o}</span>`).join('')}</div>
+        <div class="freeanswer"><input id="qi${q.id}" placeholder="或用你自己的话回答；不清楚可以说“再问我细节”…" /><button class="btn primary" onclick="submitQ(${q.id})">提交</button></div></div>`;
+    }
+    if(q.st==='answered') return `<div class="qcard">${head}<div class="q">${q.q}</div><div class="answered">回答：${q.answer} · ${q.applied}</div></div>`;
+    return `<div class="qcard">${head}<div class="q">${q.q}</div><div class="muted">已归档</div></div>`;
+  }).join('');
+}
+function pickOpt(id,el){el.parentElement.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel'));el.classList.add('sel');document.getElementById('qi'+id).value=el.textContent}
+function submitQ(id){
+  const q=qs.find(x=>x.id===id);const v=document.getElementById('qi'+id).value.trim();
+  if(!v){toast('请先选择或输入回答');return}
+  // 模拟多轮：回答含“细节/不清楚”则继续追问，否则完成
+  if(/细节|不清楚|再问|具体/.test(v)){
+    q.thread.push(['me',v]);
+    q.thread.push(['sys','好的。具体是重试间隔的起始值，还是最大重试次数？（这条疑问保持待回答，你不必一次答完）']);
+    toast('已追问细节，本条仍待回答');
+  }else{
+    q.thread.push(['me',v]);q.st='answered';q.answer=v;q.applied='已回填到对应的记忆/规则（模拟）';toast('已提交，已回填（模拟）');
+  }
+  renderQ();renderSess();
+}
+renderQ();
+
+/* ===== 人格 ===== */
+const persona={persona:'语气：简洁直接，先给结论再展开。称呼：明阳。',soul:'价值观：可靠、不替用户做决定、重视用户控制权。',rules:'规则：不确定时先提问；驳回需理解原因；凭据必须加密。'};
+let curP='persona';
+function pickPersona(el,k){document.querySelectorAll('#personaTabs .opt').forEach(o=>o.classList.remove('sel'));el.classList.add('sel');curP=k;document.getElementById('personaText').value=persona[k]}
+document.getElementById('personaText').value=persona.persona;
+function savePersona(){persona[curP]=document.getElementById('personaText').value;toast('已保存为新版本（模拟）')}
+
+/* ===== 定时任务 ===== */
+const tasks=[{name:'每日整理昨日会话要点',cycle:'每天 09:00',last:'今天 09:00',on:true},{name:'周报草稿',cycle:'每周五 17:00',last:'上周五',on:false}];
+function renderTasks(){document.getElementById('taskBody').innerHTML=tasks.map((t,i)=>`<tr><td>${t.name}</td><td>${t.cycle}</td><td>${t.last}</td><td><span class="pill ${t.on?'green':'gray'}">${t.on?'运行中':'已暂停'}</span></td><td><span class="toggle ${t.on?'on':''}" onclick="tTog(${i})"></span> <button class="btn ghost danger" onclick="tDel(${i})">删除</button></td></tr>`).join('')}
+function tTog(i){tasks[i].on=!tasks[i].on;renderTasks();toast(tasks[i].on?'已恢复（模拟）':'已暂停（模拟）')}
+function tDel(i){tasks.splice(i,1);renderTasks();toast('已删除（模拟）')}
+function addTask(){tasks.push({name:'新任务（模拟）',cycle:'每天 10:00',last:'—',on:true});renderTasks()}
+renderTasks();
+
+/* ===== 内核 ===== */
+const kData={who:'结论：语气偏好更简洁（近 3 次会话反馈）。建议将人格设为 v3，需你确认。',where:'进展：连接失败重试 → 方案待确认；周报草稿已生成。',next:'可自主：整理记忆摘要。需确认：发送周报（你曾驳回过自动发送），已生成疑问。'};
+function kDetail(k){document.getElementById('kDetail').innerHTML='<h2>思考结果（模拟）</h2><p class="desc">'+kData[k]+'</p>'}
+function runKernel(){document.getElementById('kLast').textContent='上次：刚刚 · 结论已更新（模拟）';toast('内核已完成一次思考（模拟）')}
+
+/* ===== 权限 ===== */
+const perms=[{a:'读取记忆（只读）',ok:true,src:'你在 3 次会话中确认'},{a:'写入新的长期记忆',ok:false,src:'默认'},{a:'修改人格 / 规则',ok:false,src:'默认'},{a:'执行定时任务（已授权类）',ok:false,src:'默认'}];
+function renderPerms(){document.getElementById('permBody').innerHTML=perms.map((p,i)=>`<tr><td>${p.a}</td><td><span class="pill ${p.ok?'green':'amber'}">${p.ok?'✓ 自主执行':'? 需确认'}</span></td><td class="muted">${p.src}</td><td><button class="btn ghost" onclick="pTog(${i})">${p.ok?'撤销自主':'设为自主'}</button></td></tr>`).join('')}
+function pTog(i){perms[i].ok=!perms[i].ok;perms[i].src=perms[i].ok?'你刚刚确认（模拟）':'已撤销，恢复需确认';renderPerms();toast('权限已更新（模拟）')}
+renderPerms();
+
+/* ===== 通知 ===== */
+let mailOn=true;
+function toggleMail(){mailOn=!mailOn;document.getElementById('mailToggle').classList.toggle('on',mailOn);document.getElementById('mailDot').className='dot '+(mailOn?'ok':'off');document.getElementById('mailState').textContent=mailOn?'已启用':'已停用'}
+function sendTestMail(){document.getElementById('mailMsg').textContent=mailOn?'测试邮件已发送（模拟）':'渠道已停用，请先启用'}
+
+/* ===== 数据库（在线开关已移除，保留模拟） ===== */
+
+/* ===== 记忆图谱：ECharts-GL 3D scatter ===== */
+const CLUSTERS=[
+  {name:'项目',color:'#60a5fa',c:[-3.2,0.6,0.4],n:30},
+  {name:'偏好',color:'#34d399',c:[3.0,-0.8,-0.5],n:30},
+  {name:'决策',color:'#fbbf24',c:[0.2,3.0,-1.2],n:30},
+  {name:'进度',color:'#f472b6',c:[-0.6,-2.8,1.8],n:30}
+];
+const SUMS={
+  '项目':['连接失败重试机制：指数退避','dsh-storage 设置页改版','Brainstorm connector 插件','PLM 任务串行处理','低代码表设计演示','会话 Tab 数据丢失修复','Windows 版本构建发布','分离后端 static 打包'],
+  '偏好':['回答偏好简洁，先给结论','中文回复优先','界面要美观、交互便捷','不喜欢原生下拉框样式','偏好 3D 可视化','不替用户做决定','重要操作需确认','文件路径用可点链接'],
+  '决策':['数据库采用适配器模式','记忆以本地为设置权威','同步冲突按最后修改时间','凭据加密，密钥在钥匙串','向量检索分两步：SQL 再语义','敏感信息不明文同步','疑问未答只提醒不默认','收集不记忆不跳过'],
+  '进度':['周报草稿已生成待确认','原型已完成第 11 版','spec 草案已提交','驳回归因规则已补充','归档补收集待实现','疑问多轮追问设计中','设置表字段待补充','内核节拍待定']
+};
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+// 生成 120 个点，并计算全体几何中心，用于居中
+const POINTS=[];
+CLUSTERS.forEach(cl=>{
+  for(let i=0;i<cl.n;i++){
+    const r=0.5+rnd()*1.3,th=rnd()*Math.PI*2,ph=Math.acos(2*rnd()-1);
+    const x=cl.c[0]+r*Math.sin(ph)*Math.cos(th),y=cl.c[1]+r*Math.cos(ph),z=cl.c[2]+r*Math.sin(ph)*Math.sin(th);
+    const base=SUMS[cl.name];const sum=base[i%base.length]+(i>=base.length?' #'+(Math.floor(i/base.length)+1):'');
+    POINTS.push({v:[x,y,z],cl:cl.name,color:cl.color,sum,src:['优化连接失败重试机制','记忆与内核设计','驳回归因','内核思考','多个会话'][Math.floor(rnd()*5)],scope:rnd()>0.45?'长期':'短期'});
+  }
+});
+// 居中：减去所有点的平均坐标，使图形几何中心位于原点
+const mean=[0,0,0];POINTS.forEach(p=>{mean[0]+=p.v[0];mean[1]+=p.v[1];mean[2]+=p.v[2]});
+mean.forEach((_,k)=>mean[k]/=POINTS.length);
+POINTS.forEach(p=>{p.v=[p.v[0]-mean[0],p.v[1]-mean[1],p.v[2]-mean[2]]});
+
+let gChart=null,gFilter='all';
+function seriesFor(){
+  // 每个类型一个 scatter3D 系列，颜色写在系列级别，确保 ECharts-GL 正确着色
+  return CLUSTERS.filter(c=>gFilter==='all'||c.name===gFilter).map(c=>({
+    name:c.name,type:'scatter3D',symbol:'circle',symbolSize:13,
+    itemStyle:{color:c.color,opacity:0.95,borderWidth:0},
+    emphasis:{itemStyle:{color:'#ffffff'}},
+    data:POINTS.filter(p=>p.cl===c.name).map(p=>({value:p.v,name:p.sum,_p:p}))
+  }));
+}
+function initGraph(){
+  if(gChart) return;
+  gChart=echarts.init(document.getElementById('gChart'),null,{renderer:'canvas'});
+  gChart.setOption({
+    backgroundColor:'transparent',
+    tooltip:{show:false},
+    grid3D:{
+      viewControl:{autoRotate:true,autoRotateSpeed:4,distance:150,alpha:14,beta:20,center:[0,0,0],projection:'perspective'},
+      boxWidth:90,boxHeight:90,boxDepth:90,
+      axisLine:{show:false},axisPointer:{show:false},axisLabel:{show:false},splitLine:{show:false},
+      light:{main:{intensity:1.1,shadow:false},ambient:{intensity:0.5}}
+    },
+    xAxis3D:{type:'value',show:false,min:-5,max:5},
+    yAxis3D:{type:'value',show:false,min:-5,max:5},
+    zAxis3D:{type:'value',show:false,min:-4,max:4},
+    series:seriesFor()
+  });
+  gChart.on('click',params=>{
+    if(params.componentType!=='series'||!params.data||!params.data._p) return;
+    showPop(params.data._p,params.event.offsetX,params.event.offsetY);
+  });
+}
+function showPop(p,x,y){
+  const near=POINTS.map((q,j)=>({q,d:Math.hypot(q.v[0]-p.v[0],q.v[1]-p.v[1],q.v[2]-p.v[2])})).filter(o=>o.q!==p).sort((a,b)=>a.d-b.d).slice(0,5);
+  document.getElementById('gPopBody').innerHTML=`
+    <div style="font-size:14px;font-weight:700;margin-bottom:4px">${p.sum}</div>
+    <div class="row" style="gap:6px;margin-bottom:8px"><span class="pill blue">${p.cl}</span><span class="pill ${p.scope==='长期'?'green':'gray'}">${p.scope}</span><span class="muted">来源：${p.src}</span></div>
+    <div class="muted" style="margin-bottom:6px">语义最接近的 5 条：</div>
+    ${near.map(o=>`<div class="row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line);font-size:12.5px"><span>${o.q.sum}</span><span class="muted">${o.d.toFixed(2)}</span></div>`).join('')}`;
+  const pop=document.getElementById('gPop');const wrap=pop.parentElement;
+  pop.classList.add('show');
+  // 定位到点击位置附近，超出容器则翻转
+  const W=wrap.clientWidth,H=wrap.clientHeight;
+  let left=Math.min(Math.max(10,x+14),W-310);let top=Math.min(Math.max(10,y+14),H-300);
+  pop.style.left=left+'px';pop.style.top=top+'px';
+}
+function closePop(){document.getElementById('gPop').classList.remove('show')}
+function gReset(){if(gChart){gChart.setOption({grid3D:{viewControl:{alpha:14,beta:20,distance:150,center:[0,0,0],autoRotate:true}}})}}
+function gToggleRotate(btn){
+  const cur=gChart.getOption().grid3D[0].viewControl.autoRotate;
+  gChart.setOption({grid3D:{viewControl:{autoRotate:!cur}}});
+  btn.textContent=cur?'开始自动旋转':'暂停自动旋转';
+}
+document.querySelectorAll('#gSeg span').forEach(s=>s.addEventListener('click',()=>{
+  document.querySelectorAll('#gSeg span').forEach(x=>x.classList.toggle('on',x===s));
+  gFilter=s.dataset.k;closePop();
+  if(gChart) gChart.setOption({series:seriesFor()},{replaceMerge:['series']});
+}));
+// 图谱首次显示时初始化（尺寸正确后再渲染，保证居中）
+document.querySelector('#tabs .t[data-p="graph"]').addEventListener('click',()=>{setTimeout(initGraph,60)});
+</script>
 </body>
 </html>
