@@ -29,6 +29,7 @@
 3. **记忆收集失败**：游标不得前移，必须通知用户，并能从概览重试。对应 Task 9 与 Task 13 的测试。
 4. **会话记忆单次加载**：同一会话只加载一次；用户未授权时不得回忆历史。对应 Task 11 的测试。
 5. **密钥丢失**：钥匙串中的密钥不存在时，敏感功能停用并提示，不得以明文回退。对应 Task 3 的测试。
+6. **权限绕过**：模型或提示词不得绕过闸门执行敏感动作；待定与每次询问档位必须挂起。对应 Task 19a 的测试。
 
 ---
 
@@ -57,7 +58,8 @@
 - `src/scheduler/tasks.ts` — 内置定时任务（间隔与固定时刻）。
 - `src/scheduler/failures.ts` — 失败记录与重试。
 - `src/kernel/kernel.ts` — 内核三问。
-- `src/permissions/store.ts` — 自主权限的确认、撤销（立即生效）。
+- `src/permissions/store.ts` — 三档权限与四种回答。
+- `src/permissions/gate.ts` — 工具执行层强制闸门。
 - `src/models/config.ts` — 对话模型、上下文长度、收集/内核/向量模型选择。
 - `src/models/embedding.ts` — 向量模型调用（厂家适配）。
 - `src/models/token-budget.ts` — 上下文长度与 20% 预算计算。
@@ -392,7 +394,7 @@
 - [ ] **Step 5: 实现 `embedding.ts`**，各厂家端点与模型名以官方文档为准（阿里 DashScope 兼容模式、智谱 BigModel、火山方舟、MiniMax、本地 BGE）。
 - [ ] **Step 6: 运行测试确认通过**，提交：`git commit -m "feat(models): embedding providers with dimension checks"`
 
-### Task 19: 自主权限（确认、撤销即时生效）
+### Task 19: 权限档位存储（三档 + 四选项）
 
 **Files:**
 - Create: `src/permissions/store.ts`
@@ -400,14 +402,35 @@
 
 **Interfaces:**
 - Consumes: `PermissionRepository`（Task 1）
-- Produces: `check(action: string): Promise<'auto' | 'ask'>`；`confirm(action: string, source: string): Promise<void>`（记录确认，之后同类动作为 `auto`）；`revoke(action: string): Promise<void>`（立即生效，之后同类动作为 `ask`）
+- Produces: `type Tier = 'auto' | 'ask-every-time' | 'pending'`；`type Answer = 'allow-once' | 'allow-always' | 'deny' | 'ask-always'`；`tierOf(action: string): Promise<Tier>`（未记录时返回 `pending`）；`applyAnswer(action: string, answer: Answer, source: string): Promise<Tier>`（`allow-always` → `auto`，`ask-always` → `ask-every-time`，`allow-once` 与 `deny` 不改档位）；`revoke(action: string): Promise<Tier>`（`auto` 或 `ask-every-time` 撤销后回到 `pending`，立即生效）
 
-- [ ] **Step 1: 写失败测试（默认需确认）** — 未确认过的动作 `check` 返回 `ask`。
-- [ ] **Step 2: 写失败测试（确认后自主）** — `confirm` 后 `check` 返回 `auto`。
-- [ ] **Step 3: 写失败测试（撤销立即生效）** — `revoke` 之后，紧接着的 `check` 立即返回 `ask`，无需等待。
-- [ ] **Step 4: 运行测试确认失败**。
-- [ ] **Step 5: 实现 `store.ts`**。
-- [ ] **Step 6: 运行测试确认通过**，提交：`git commit -m "feat(permissions): confirm-then-auto with immediate revoke"`
+- [ ] **Step 1: 写失败测试（默认待定）** — 未记录的动作 `tierOf` 返回 `pending`。
+- [ ] **Step 2: 写失败测试（以后都允许）** — `applyAnswer(a, 'allow-always')` 后 `tierOf` 返回 `auto`。
+- [ ] **Step 3: 写失败测试（以后都问我）** — `applyAnswer(a, 'ask-always')` 后 `tierOf` 返回 `ask-every-time`，且之后即使用户曾允许过，也不会自动升级为 `auto`。
+- [ ] **Step 4: 写失败测试（仅这一次不改档位）** — `allow-once` 与 `deny` 之后，`tierOf` 仍为调用前的档位。
+- [ ] **Step 5: 写失败测试（撤销回待定）** — `revoke` 对 `auto` 与 `ask-every-time` 都返回 `pending`，紧接着的 `tierOf` 立即为 `pending`。
+- [ ] **Step 6: 运行测试确认失败**。
+- [ ] **Step 7: 实现 `store.ts`**，每次变更写入 `permissions` 表（动作、档位、来源、变更时间）。
+- [ ] **Step 8: 运行测试确认通过**，提交：`git commit -m "feat(permissions): three tiers and four answers"`
+
+### Task 19a: 权限强制闸门（工具执行层）
+
+**Files:**
+- Create: `src/permissions/gate.ts`
+- Test: `src/permissions/gate.test.ts`
+
+**Interfaces:**
+- Consumes: `tierOf`、`applyAnswer`（Task 19）、`QuestionService.create`（Task 13）、DSH `approval` 服务
+- Produces: `gate(action: string, run: () => Promise<T>): Promise<GateResult<T>>`；`GateResult<T> = { kind: 'executed'; value: T } | { kind: 'waiting'; questionId: string } | { kind: 'denied' }`
+
+- [ ] **Step 1: 写失败测试（自主直接执行）** — 档位为 `auto` 时，`run` 被调用一次，结果为 `executed`。
+- [ ] **Step 2: 写失败测试（待定与每次询问不执行）** — 档位为 `pending` 或 `ask-every-time` 时，`run` 不被调用，结果为 `waiting`，并创建一条疑问。
+- [ ] **Step 3: 写失败测试（拒绝）** — 用户回答 `deny` 后，结果为 `denied`，`run` 不被调用。
+- [ ] **Step 4: 写失败测试（仅这一次）** — 回答 `allow-once` 后，本次 `run` 执行一次，档位不变，下一次同类动作仍询问。
+- [ ] **Step 5: 写失败测试（提示词不作为依据）** — 闸门的判断只读取 `tierOf`，不读取模型输出或提示词内容。
+- [ ] **Step 6: 运行测试确认失败**。
+- [ ] **Step 7: 实现 `gate.ts`**，在 `run` 之前查询档位，未授权则不执行。
+- [ ] **Step 8: 运行测试确认通过**，提交：`git commit -m "feat(permissions): enforce tiers in the tool execution gate"`
 
 ### Task 20: 内核（三问）
 

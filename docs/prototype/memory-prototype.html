@@ -346,9 +346,13 @@
     <!-- ============ 权限 ============ -->
     <section class="panel" id="p-perm">
       <div class="card">
-        <div class="card-head"><h2>自主权限</h2></div>
-        <table><thead><tr><th>动作</th><th>策略</th><th>来源</th><th></th></tr></thead><tbody id="permBody"></tbody></table>
-        <div class="row" style="margin-top:10px"><span class="muted">撤销后立即生效。</span></div>
+        <div class="card-head"><h2>自主权限 <span class="tip"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="bubble-tip">敏感动作由系统强制检查，不依赖提示词。待定与每次询问的动作会先询问你。撤销自主后回到待定，立即生效。</span></span></h2></div>
+        <table><thead><tr><th>动作</th><th>档位</th><th>来源</th><th></th></tr></thead><tbody id="permBody"></tbody></table>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>模拟一次询问</h2></div>
+        <div class="row" style="margin-bottom:10px"><span class="muted">动作</span><div class="dd" id="ddPermAct" style="width:240px"></div><button class="btn primary" onclick="askPerm()">模拟询问</button></div>
+        <div id="permAsk" class="muted">点击“模拟询问”，查看四个回答的效果。</div>
       </div>
     </section>
 
@@ -651,11 +655,40 @@ function runKernel(){document.getElementById('kLast').textContent='上次：刚�
 dropdown(document.getElementById('kModeWrap'),[{v:'time',l:'固定时刻'},{v:'int',l:'固定间隔'}],'time');
 
 /* ===== 自主权限（立即生效） ===== */
-let perms=[{a:'读取记忆',ok:true,src:'你在 3 次会话中确认'},{a:'写入新的长期记忆',ok:false,src:'默认'},{a:'修改人格 / 规则',ok:false,src:'默认'},{a:'执行定时任务（已授权类）',ok:false,src:'默认'}];
+const TIER_LABEL={auto:'自主',ask:'每次询问',pending:'待定'};
+const TIER_CLS={auto:'green',ask:'amber',pending:'gray'};
+let perms=[
+  {a:'读取记忆',tier:'auto',src:'你在 3 次会话中选择“以后都允许”'},
+  {a:'写入新的长期记忆',tier:'pending',src:'尚未表态'},
+  {a:'修改人格 / 规则',tier:'ask',src:'你选择“以后都问我”'},
+  {a:'执行定时任务（已授权类）',tier:'pending',src:'尚未表态'}
+];
 function renderPerms(){
-  document.getElementById('permBody').innerHTML=perms.map((p,i)=>'<tr><td>'+p.a+'</td><td><span class="pill '+(p.ok?'green':'amber')+'">'+(p.ok?'自主执行':'需确认')+'</span></td><td class="muted">'+p.src+'</td><td><button class="btn ghost sm" onclick="pTog('+i+')">'+(p.ok?'撤销（立即生效）':'设为自主')+'</button></td></tr>').join('');
+  document.getElementById('permBody').innerHTML=perms.map((p,i)=>'<tr><td>'+p.a+'</td><td><span class="pill '+TIER_CLS[p.tier]+'">'+TIER_LABEL[p.tier]+'</span></td><td class="muted">'+p.src+'</td><td>'+(p.tier==='pending'?'':'<button class="btn ghost sm" onclick="revokePerm('+i+')">撤销</button>')+'</td></tr>').join('');
 }
-function pTog(i){perms[i].ok=!perms[i].ok;perms[i].src=perms[i].ok?'你刚刚确认':'已撤销，立即生效';renderPerms();toast(perms[i].ok?'已设为自主':'已撤销，立即生效')}
+function revokePerm(i){perms[i].tier='pending';perms[i].src='已撤销，回到待定，立即生效';renderPerms();toast('已撤销，回到待定（立即生效）')}
+const ASK_ACTIONS=['写入新的长期记忆','修改人格 / 规则','执行定时任务（已授权类）','发送周报邮件'];
+dropdown(document.getElementById('ddPermAct'),ASK_ACTIONS.map(a=>({v:a,l:a})),ASK_ACTIONS[0]);
+const ASK_RESULT={
+  'allow-once':'允许一次：本次执行，档位保持不变。下次同类动作仍会询问。',
+  'allow-always':'以后都允许：档位变为“自主”，同类动作不再询问。',
+  'deny':'拒绝：本次不执行，档位保持不变。',
+  'ask-always':'以后都问我：档位变为“每次询问”，之后即使曾经允许过也不会自动执行。'
+};
+function askPerm(){
+  const sel=document.querySelector('#ddPermAct .dd-opt.sel');const act=sel?sel.dataset.v:ASK_ACTIONS[0];
+  document.getElementById('permAsk').innerHTML='<div class="qcard"><div class="q" style="margin-bottom:10px">系统请求执行：'+act+'</div>'
+    +'<div class="opts"><span class="opt" onclick="answerPerm(\''+act+'\',\'allow-once\')">允许一次</span><span class="opt" onclick="answerPerm(\''+act+'\',\'allow-always\')">以后都允许</span><span class="opt" onclick="answerPerm(\''+act+'\',\'deny\')">拒绝</span><span class="opt" onclick="answerPerm(\''+act+'\',\'ask-always\')">以后都问我</span></div></div>';
+}
+function answerPerm(act,ans){
+  let p=perms.find(x=>x.a===act);
+  if(!p){p={a:act,tier:'pending',src:''};perms.push(p)}
+  if(ans==='allow-always'){p.tier='auto';p.src='你选择“以后都允许”'}
+  if(ans==='ask-always'){p.tier='ask';p.src='你选择“以后都问我”'}
+  renderPerms();
+  document.getElementById('permAsk').innerHTML='<div class="muted">'+ASK_RESULT[ans]+'</div>';
+  toast('已记录你的选择');
+}
 renderPerms();
 
 /* ===== 通知 ===== */
