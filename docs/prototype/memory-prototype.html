@@ -128,7 +128,6 @@
 
   /* 图谱 */
   .gwrap{position:relative;height:500px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b1020}
-  #gChart{position:absolute;inset:0}
   .gpop{position:absolute;display:none;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(15,23,42,.25);padding:14px 16px;width:300px}
   .gpop.show{display:block}
   .gpop .x{position:absolute;right:8px;top:6px;cursor:pointer;color:var(--sub);font-size:16px}
@@ -156,11 +155,11 @@
     <p class="sub">会话 · 收集 · 记忆 · 图谱 · 疑问 · 通知 · 人格 · 定时任务 · 内核 · 权限 · 设置</p>
 
     <div class="tabs" id="tabs">
-      <div class="t active" data-p="overview">概览</div>
+      <div class="t" data-p="overview">概览</div>
       <div class="t" data-p="sessions">会话开关</div>
       <div class="t" data-p="collect">收集算法</div>
       <div class="t" data-p="memories">记忆库</div>
-      <div class="t" data-p="graph">记忆图谱 <span class="pill blue">3D</span></div>
+      <div class="t active" data-p="relgraph">记忆关系图 <span class="pill green">主视图</span></div>
       <div class="t" data-p="questions">疑问 <span class="pill red" id="qCount">3</span></div>
       <div class="t" data-p="persona">人格 / 灵魂 / 规则</div>
       <div class="t" data-p="tasks">定时任务</div>
@@ -271,25 +270,24 @@
       </div>
     </section>
 
-    <!-- ============ 记忆图谱（ECharts 3D） ============ -->
-    <section class="panel" id="p-graph">
+    <!-- ============ 记忆关系图（ECharts 力导向，主视图） ============ -->
+    <section class="panel active" id="p-relgraph">
       <div class="card">
         <div class="row" style="margin-bottom:6px">
-          <h2 style="margin:0">记忆图谱（3D 向量视图）</h2>
-          <span class="pill blue">模拟数据 · 120 条</span>
-          <div class="seg" style="margin-left:auto" id="gSeg">
+          <h2 style="margin:0">记忆关系图</h2>
+          <span class="pill green">模拟数据 · 60 条</span>
+          <div class="seg" style="margin-left:auto" id="rSeg">
             <span class="on" data-k="all">全部</span><span data-k="项目">项目</span><span data-k="偏好">偏好</span><span data-k="决策">决策</span><span data-k="进度">进度</span>
           </div>
         </div>
-        <p class="desc">每个点是一条记忆，越接近的语义越相近。拖动旋转、滚轮缩放、点击一个点弹出详情。（降维投影为近似，适合探索，不作精确检索依据。）</p>
-        <div class="gwrap">
-          <div id="gChart"></div>
-          <div class="gpop" id="gPop"><span class="x" onclick="closePop()">×</span><div id="gPopBody"></div></div>
+        <p class="desc">节点是记忆，连线表示语义相近。悬停一个节点会高亮它的相邻记忆；点击节点查看详情；可拖拽节点。</p>
+        <div class="gwrap" style="background:#fbfbfc;border:1px solid var(--line)">
+          <div id="rChart" style="position:absolute;inset:0"></div>
+          <div class="gpop" id="rPop"><span class="x" onclick="rClosePop()">×</span><div id="rPopBody"></div></div>
         </div>
         <div class="row" style="margin-top:10px">
-          <button class="btn" onclick="gReset()">重置视角</button>
-          <button class="btn" onclick="gToggleRotate(this)">暂停自动旋转</button>
-          <span class="muted">点击点：弹出详情与最近邻</span>
+          <button class="btn" onclick="rReset()">重新布局</button>
+          <span class="muted">图例：蓝 项目 · 绿 偏好 · 黄 决策 · 粉 进度</span>
         </div>
       </div>
     </section>
@@ -512,7 +510,6 @@ document.querySelectorAll('#tabs .t').forEach(t=>t.addEventListener('click',()=>
 function go(p){
   document.querySelectorAll('#tabs .t').forEach(t=>t.classList.toggle('active',t.dataset.p===p));
   document.querySelectorAll('.panel').forEach(s=>s.classList.toggle('active',s.id==='p-'+p));
-  if(p==='graph') setTimeout(()=>{if(gChart){gChart.resize();}},50);
 }
 
 /* 疑问数据（需先于 renderSess 声明） */
@@ -724,95 +721,94 @@ function sendTestMail(){document.getElementById('mailMsg').textContent=mailOn?'�
 
 /* ===== 数据库（在线开关已移除，保留模拟） ===== */
 
-/* ===== 记忆图谱：ECharts-GL 3D scatter ===== */
-const CLUSTERS=[
-  {name:'项目',color:'#60a5fa',c:[-3.2,0.6,0.4],n:30},
-  {name:'偏好',color:'#34d399',c:[3.0,-0.8,-0.5],n:30},
-  {name:'决策',color:'#fbbf24',c:[0.2,3.0,-1.2],n:30},
-  {name:'进度',color:'#f472b6',c:[-0.6,-2.8,1.8],n:30}
-];
-const SUMS={
-  '项目':['连接失败重试机制：指数退避','dsh-storage 设置页改版','Brainstorm connector 插件','PLM 任务串行处理','低代码表设计演示','会话 Tab 数据丢失修复','Windows 版本构建发布','分离后端 static 打包'],
-  '偏好':['回答偏好简洁，先给结论','中文回复优先','界面要美观、交互便捷','不喜欢原生下拉框样式','偏好 3D 可视化','不替用户做决定','重要操作需确认','文件路径用可点链接'],
-  '决策':['数据库采用适配器模式','记忆以本地为设置权威','同步冲突按最后修改时间','凭据加密，密钥在钥匙串','向量检索分两步：SQL 再语义','敏感信息不明文同步','疑问未答只提醒不默认','收集不记忆不跳过'],
-  '进度':['周报草稿已生成待确认','原型已完成第 11 版','spec 草案已提交','驳回归因规则已补充','归档补收集待实现','疑问多轮追问设计中','设置表字段待补充','内核节拍待定']
-};
-let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
-// 生成 120 个点，并计算全体几何中心，用于居中
-const POINTS=[];
-CLUSTERS.forEach(cl=>{
-  for(let i=0;i<cl.n;i++){
-    const r=0.5+rnd()*1.3,th=rnd()*Math.PI*2,ph=Math.acos(2*rnd()-1);
-    const x=cl.c[0]+r*Math.sin(ph)*Math.cos(th),y=cl.c[1]+r*Math.cos(ph),z=cl.c[2]+r*Math.sin(ph)*Math.sin(th);
-    const base=SUMS[cl.name];const sum=base[i%base.length]+(i>=base.length?' #'+(Math.floor(i/base.length)+1):'');
-    POINTS.push({v:[x,y,z],cl:cl.name,color:cl.color,sum,src:['优化连接失败重试机制','记忆与内核设计','驳回归因','内核思考','多个会话'][Math.floor(rnd()*5)],scope:rnd()>0.45?'长期':'短期'});
+/* ===== 记忆关系图：ECharts 2D 力导向（主视图） ===== */
+(function(){
+  const CAT=[{name:'项目',color:'#60a5fa'},{name:'偏好',color:'#34d399'},{name:'决策',color:'#fbbf24'},{name:'进度',color:'#f472b6'}];
+  const SAMPLE={
+    '项目':['连接失败重试机制','dsh-storage 设置页改版','Brainstorm connector 插件','PLM 任务串行处理','会话 Tab 数据丢失修复'],
+    '偏好':['回答偏好简洁','中文回复优先','界面要美观交互便捷','不替用户做决定','重要操作需确认'],
+    '决策':['数据库采用适配器模式','记忆以本地为设置权威','同步冲突按最后修改时间','凭据加密存钥匙串','向量检索分两步'],
+    '进度':['周报草稿已生成','原型已完成第 11 版','spec 草案已提交','驳回归因规则已补充','归档补收集待实现']
+  };
+  // 生成 60 个节点（4 类，每类 15 个）
+  let sd=11;const r=()=>{sd=(sd*16807)%2147483647;return sd/2147483647};
+  const nodes=[];
+  CAT.forEach((c,ci)=>{
+    for(let i=0;i<15;i++){
+      const base=SAMPLE[c.name];
+      nodes.push({id:c.name+i,name:base[i%base.length]+(i>=base.length?' #'+(Math.floor(i/base.length)+1):''),
+        cat:ci,category:ci,symbolSize:10+Math.round(r()*10),
+        scope:r()>0.45?'长期':'短期',src:['优化连接失败重试机制','记忆与内核设计','驳回归因','内核思考','多个会话'][Math.floor(r()*5)]});
+    }
+  });
+  // 边：同类内相邻连线 + 少量跨类语义连线
+  const links=[];
+  CAT.forEach((c,ci)=>{
+    for(let i=0;i<15;i++){
+      links.push({source:c.name+i,target:c.name+((i+1)%15)});
+      if(i%3===0) links.push({source:c.name+i,target:c.name+((i+4)%15)});
+    }
+  });
+  // 跨类连线（语义相近的少量连接）
+  for(let k=0;k<12;k++){
+    const a=CAT[Math.floor(r()*4)].name,b=CAT[Math.floor(r()*4)].name;
+    if(a!==b) links.push({source:a+Math.floor(r()*15),target:b+Math.floor(r()*15)});
   }
-});
-// 居中：减去所有点的平均坐标，使图形几何中心位于原点
-const mean=[0,0,0];POINTS.forEach(p=>{mean[0]+=p.v[0];mean[1]+=p.v[1];mean[2]+=p.v[2]});
-mean.forEach((_,k)=>mean[k]/=POINTS.length);
-POINTS.forEach(p=>{p.v=[p.v[0]-mean[0],p.v[1]-mean[1],p.v[2]-mean[2]]});
-
-let gChart=null,gFilter='all';
-function seriesFor(){
-  // 每个类型一个 scatter3D 系列，颜色写在系列级别，确保 ECharts-GL 正确着色
-  return CLUSTERS.filter(c=>gFilter==='all'||c.name===gFilter).map(c=>({
-    name:c.name,type:'scatter3D',symbol:'circle',symbolSize:13,
-    itemStyle:{color:c.color,opacity:0.95,borderWidth:0},
-    emphasis:{itemStyle:{color:'#ffffff'}},
-    data:POINTS.filter(p=>p.cl===c.name).map(p=>({value:p.v,name:p.sum,_p:p}))
+  let chart=null,cur='all';
+  function data(){
+    return nodes.filter(n=>cur==='all'||CAT[n.cat].name===cur);
+  }
+  function init(){
+    if(chart) return;
+    chart=echarts.init(document.getElementById('rChart'),null,{renderer:'canvas'});
+    setOpt();
+    chart.on('click',p=>{
+      if(p.dataType!=='node') return;
+      showNode(p.data,p.event.offsetX,p.event.offsetY);
+    });
+  }
+  function setOpt(){
+    const visible=new Set(data().map(n=>n.id));
+    chart.setOption({
+      animationDurationUpdate:800,
+      tooltip:{show:false},
+      legend:{show:false},
+      series:[{
+        type:'graph',layout:'force',roam:true,draggable:true,
+        data:data().map(n=>({...n,itemStyle:{color:CAT[n.cat].color,opacity:0.95}})),
+        links:links.filter(l=>visible.has(l.source)&&visible.has(l.target)).map(l=>({...l,lineStyle:{color:'#94a3b8',opacity:0.35,width:1}})),
+        categories:CAT.map(c=>({name:c.name})),
+        label:{show:true,position:'right',fontSize:11,color:'#334155',formatter:p=>p.name.length>8?p.name.slice(0,8)+'…':p.name},
+        emphasis:{focus:'adjacency',lineStyle:{width:2.5,opacity:0.9},label:{show:true,fontWeight:'bold'},itemStyle:{borderColor:'#fff',borderWidth:2}},
+        force:{repulsion:180,gravity:0.18,edgeLength:[50,110],friction:0.15,layoutAnimation:true},
+        blur:{itemStyle:{opacity:0.15},lineStyle:{opacity:0.05},label:{opacity:0.2}}
+      }]
+    },{notMerge:true});
+  }
+  function showNode(n,x,y){
+    const neighbors=links.filter(l=>l.source===n.id||l.target===n.id).map(l=>l.source===n.id?l.target:l.source);
+    const nb=nodes.filter(m=>neighbors.includes(m.id));
+    const pop=document.getElementById('rPop');const wrap=pop.parentElement;
+    document.getElementById('rPopBody').innerHTML=`
+      <div style="font-size:14px;font-weight:700;margin-bottom:4px">${n.name}</div>
+      <div class="row" style="gap:6px;margin-bottom:8px"><span class="pill blue">${CAT[n.cat].name}</span><span class="pill ${n.scope==='长期'?'green':'gray'}">${n.scope}</span><span class="muted">来源：${n.src}</span></div>
+      <div class="muted" style="margin-bottom:6px">相邻记忆（${nb.length}）：</div>
+      ${nb.slice(0,6).map(m=>`<div style="padding:4px 0;border-bottom:1px solid var(--line);font-size:12.5px">${m.name}</div>`).join('')||'<div class="muted">暂无相邻</div>'}`;
+    pop.classList.add('show');
+    const W=wrap.clientWidth,H=wrap.clientHeight;
+    pop.style.left=Math.min(Math.max(10,x+14),W-310)+'px';
+    pop.style.top=Math.min(Math.max(10,y+14),H-260)+'px';
+  }
+  window.rClosePop=()=>document.getElementById('rPop').classList.remove('show');
+  window.rReset=()=>{if(chart)setOpt()};
+  document.querySelectorAll('#rSeg span').forEach(sp=>sp.addEventListener('click',()=>{
+    document.querySelectorAll('#rSeg span').forEach(x=>x.classList.toggle('on',x===sp));
+    cur=sp.dataset.k;window.rClosePop();if(chart)setOpt();
   }));
-}
-function initGraph(){
-  if(gChart) return;
-  gChart=echarts.init(document.getElementById('gChart'),null,{renderer:'canvas'});
-  gChart.setOption({
-    backgroundColor:'transparent',
-    tooltip:{show:false},
-    grid3D:{
-      viewControl:{autoRotate:true,autoRotateSpeed:4,distance:150,alpha:14,beta:20,center:[0,0,0],projection:'perspective'},
-      boxWidth:90,boxHeight:90,boxDepth:90,
-      axisLine:{show:false},axisPointer:{show:false},axisLabel:{show:false},splitLine:{show:false},
-      light:{main:{intensity:1.1,shadow:false},ambient:{intensity:0.5}}
-    },
-    xAxis3D:{type:'value',show:false,min:-5,max:5},
-    yAxis3D:{type:'value',show:false,min:-5,max:5},
-    zAxis3D:{type:'value',show:false,min:-4,max:4},
-    series:seriesFor()
-  });
-  gChart.on('click',params=>{
-    if(params.componentType!=='series'||!params.data||!params.data._p) return;
-    showPop(params.data._p,params.event.offsetX,params.event.offsetY);
-  });
-}
-function showPop(p,x,y){
-  const near=POINTS.map((q,j)=>({q,d:Math.hypot(q.v[0]-p.v[0],q.v[1]-p.v[1],q.v[2]-p.v[2])})).filter(o=>o.q!==p).sort((a,b)=>a.d-b.d).slice(0,5);
-  document.getElementById('gPopBody').innerHTML=`
-    <div style="font-size:14px;font-weight:700;margin-bottom:4px">${p.sum}</div>
-    <div class="row" style="gap:6px;margin-bottom:8px"><span class="pill blue">${p.cl}</span><span class="pill ${p.scope==='长期'?'green':'gray'}">${p.scope}</span><span class="muted">来源：${p.src}</span></div>
-    <div class="muted" style="margin-bottom:6px">语义最接近的 5 条：</div>
-    ${near.map(o=>`<div class="row" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line);font-size:12.5px"><span>${o.q.sum}</span><span class="muted">${o.d.toFixed(2)}</span></div>`).join('')}`;
-  const pop=document.getElementById('gPop');const wrap=pop.parentElement;
-  pop.classList.add('show');
-  // 定位到点击位置附近，超出容器则翻转
-  const W=wrap.clientWidth,H=wrap.clientHeight;
-  let left=Math.min(Math.max(10,x+14),W-310);let top=Math.min(Math.max(10,y+14),H-300);
-  pop.style.left=left+'px';pop.style.top=top+'px';
-}
-function closePop(){document.getElementById('gPop').classList.remove('show')}
-function gReset(){if(gChart){gChart.setOption({grid3D:{viewControl:{alpha:14,beta:20,distance:150,center:[0,0,0],autoRotate:true}}})}}
-function gToggleRotate(btn){
-  const cur=gChart.getOption().grid3D[0].viewControl.autoRotate;
-  gChart.setOption({grid3D:{viewControl:{autoRotate:!cur}}});
-  btn.textContent=cur?'开始自动旋转':'暂停自动旋转';
-}
-document.querySelectorAll('#gSeg span').forEach(s=>s.addEventListener('click',()=>{
-  document.querySelectorAll('#gSeg span').forEach(x=>x.classList.toggle('on',x===s));
-  gFilter=s.dataset.k;closePop();
-  if(gChart) gChart.setOption({series:seriesFor()},{replaceMerge:['series']});
-}));
-// 图谱首次显示时初始化（尺寸正确后再渲染，保证居中）
-document.querySelector('#tabs .t[data-p="graph"]').addEventListener('click',()=>{setTimeout(initGraph,60)});
+  document.querySelector('#tabs .t[data-p="relgraph"]').addEventListener('click',()=>setTimeout(init,60));
+  // 初始即显示主视图，需要立刻初始化
+  setTimeout(init,60);
+})();
 </script>
 </body>
 </html>
