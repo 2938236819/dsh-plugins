@@ -400,7 +400,7 @@
           <tbody>
             <tr><td>记忆收集</td><td><div class="dd" data-dd-model="collect"></div></td></tr>
             <tr><td>内核思考</td><td><div class="dd" data-dd-model="kernel"></div></td></tr>
-            <tr><td>向量 Embedding</td><td><div class="dd" data-dd-model="embed"></div></td></tr>
+            <tr><td>向量模型</td><td><div class="dd" data-dd-model="embed"></div><div class="hint">来自 DSH 设置，维度由 DSH 提供</div></td></tr>
           </tbody>
         </table>
       </div>
@@ -430,17 +430,6 @@
           <div class="field"><label>同步间隔</label><div class="fld-row"><input value="10" /><div class="dd" data-dd="sync"></div></div></div>
           <div class="field"><label>上次推送</label><input value="今天 13:20 · 成功" disabled /></div>
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h2>配置（JSON）</h2><div class="acts"><button class="btn" onclick="toast('已复制 JSON（模拟）')">复制</button></div></div>
-        <pre class="json">{
-  "sync_interval": { "value": 10, "unit": "hour" },
-  "collect_rounds": 10,
-  "remind": { "first_after": 24, "first_unit": "hour", "repeat_every": 1, "repeat_unit": "day", "max_times": 3 },
-  "kernel": { "mode": "fixed_times", "times": ["09:00", "18:00"] },
-  "updated_at": "2026-11-19T13:20:00+08:00"
-}</pre>
       </div>
 
       <div class="card">
@@ -675,11 +664,12 @@ function toggleMail(){mailOn=!mailOn;document.getElementById('mailToggle').class
 function sendTestMail(){document.getElementById('mailMsg').textContent=mailOn?'测试邮件已发送（模拟）':'渠道已停用，请先启用'}
 
 /* ===== 模型（概览统一配置的入口之一，此处集中） ===== */
-const MODELS=[{v:'haiku',l:'Claude Haiku 5.5'},{v:'v3',l:'DeepSeek V3'},{v:'r1',l:'DeepSeek R1'},{v:'emb',l:'text-embedding-3-small'}];
+const MODELS=[{v:'haiku',l:'Claude Haiku 5.5'},{v:'v3',l:'DeepSeek V3'},{v:'r1',l:'DeepSeek R1'}];
+const EMBED=[{v:'bge',l:'BGE-M3（智源，可本地）'},{v:'qwen',l:'text-embedding-v3（阿里通义）'},{v:'glm',l:'embedding-3（智谱）'},{v:'doubao',l:'doubao-embedding（火山引擎）'},{v:'minimax',l:'embo-01（MiniMax）'}];
 dropdown(document.getElementById('ddChat'),MODELS.slice(0,3),'haiku');
 dropdown(document.getElementById('ddCtx'),[{v:200,l:'200k tokens'},{v:1000,l:'1M tokens'}],200,v=>{document.getElementById('budget').textContent=Math.round(v*0.2)+'k tokens'});
 document.querySelectorAll('[data-dd-model]').forEach(el=>{
-  const k=el.dataset.ddModel;const opts=k==='embed'?MODELS.slice(3):MODELS.slice(0,3);dropdown(el,opts,opts[0].v);
+  const k=el.dataset.ddModel;const opts=k==='embed'?EMBED:MODELS;dropdown(el,opts,opts[0].v);
 });
 
 /* ===== 数据库与设置 ===== */
