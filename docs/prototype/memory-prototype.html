@@ -171,7 +171,7 @@
     <p class="sub">会话 · 收集 · 记忆 · 图谱 · 疑问 · 通知 · 人格 · 定时任务 · 内核 · 权限 · 设置</p>
 
     <div class="tabs" id="tabs">
-      <div class="t" data-p="overview">概览</div>
+      <div class="t active" data-p="overview">概览</div>
       <div class="t" data-p="sessions">会话开关</div>
       <div class="t" data-p="collect">收集算法</div>
       <div class="t" data-p="memories">记忆库</div>
@@ -182,6 +182,7 @@
       <div class="t" data-p="kernel">内核</div>
       <div class="t" data-p="perm">自主权限</div>
       <div class="t" data-p="notify">通知</div>
+      <div class="t" data-p="models">模型</div>
       <div class="t" data-p="db">数据库与设置</div>
     </div>
 
@@ -207,7 +208,13 @@
           </tbody>
         </table>
       </div>
+      <div class="card">
+        <div class="card-head"><h2>失败任务</h2><div class="acts"><span class="pill red" id="failCount">2</span></div></div>
+        <table><thead><tr><th>任务</th><th>类型</th><th>失败原因</th><th>时间</th><th></th></tr></thead><tbody id="failBody"></tbody></table>
+      </div>
     </section>
+
+    
 
     <!-- ============ 会话开关（按会话独立） ============ -->
     <section class="panel" id="p-sessions">
@@ -398,6 +405,30 @@
           <tr><td>昨天 21:10</td><td>邮件</td><td>你有 1 条疑问待回答</td><td><span class="pill green">已送达</span></td></tr>
           <tr><td>前天 10:02</td><td>邮件</td><td>你有 2 条疑问待回答</td><td><span class="pill red">失败 · 已重试</span></td></tr>
         </tbody></table>
+      </div>
+    </section>
+
+    <!-- ============ 模型 ============ -->
+    <section class="panel" id="p-models">
+      <div class="card">
+        <div class="card-head"><h2>对话模型</h2></div>
+        <div class="grid2">
+          <div class="field"><label>模型</label><div class="dd" id="ddChat"></div></div>
+          <div class="field"><label>上下文长度</label><div class="dd" id="ddCtx"></div>
+            <div class="hint">用于计算记忆 Token 预算（上限 20%）</div></div>
+        </div>
+        <div class="row" style="margin-top:12px"><span class="muted">记忆预算：</span><b id="budget">40k tokens</b></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>功能模型</h2></div>
+        <table>
+          <thead><tr><th>功能</th><th>模型</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>记忆收集</td><td><div class="dd" data-dd-model="collect"></div></td><td class="muted">提取值得记忆的内容</td></tr>
+            <tr><td>内核思考</td><td><div class="dd" data-dd-model="kernel"></div></td><td class="muted">三问思考与建议</td></tr>
+            <tr><td>向量 Embedding</td><td><div class="dd" data-dd-model="embed"></div></td><td class="muted">记忆语义向量与图谱连线</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -803,6 +834,36 @@ function sendTestMail(){document.getElementById('mailMsg').textContent=mailOn?'�
   // 初始即显示主视图，需要立刻初始化
   setTimeout(init,60);
 })();
+
+/* ===== 概览：失败任务（可重试） ===== */
+let failed=[
+  {id:'f1',name:'记忆收集：优化连接失败重试机制',type:'收集',why:'模型请求超时',time:'今天 11:40'},
+  {id:'f2',name:'周报草稿发送',type:'定时任务',why:'邮件渠道未连接',time:'今天 09:02'}
+];
+function renderFail(){
+  document.getElementById('failCount').textContent=failed.length;
+  document.getElementById('navBadge').textContent=pendingCount();
+  document.getElementById('failBody').innerHTML=failed.length?failed.map(f=>`<tr><td>${f.name}</td><td><span class="pill gray">${f.type}</span></td><td class="muted">${f.why}</td><td class="muted">${f.time}</td><td><button class="btn" onclick="retryFail('${f.id}')">重试</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">没有失败任务</td></tr>';
+}
+function retryFail(id){
+  const i=failed.findIndex(x=>x.id===id);
+  if(i<0)return;
+  failed.splice(i,1);renderFail();toast('已重新执行（模拟）');
+}
+renderFail();
+
+/* ===== 模型（统一在此配置） ===== */
+const MODELS=[{v:'haiku',l:'Claude Haiku 5.5'},{v:'v3',l:'DeepSeek V3'},{v:'r1',l:'DeepSeek R1'},{v:'emb',l:'text-embedding-3-small'}];
+const CTX={'200k':200,'1M':1000};
+dropdown(document.getElementById('ddChat'),MODELS.slice(0,3),'haiku');
+dropdown(document.getElementById('ddCtx'),[{v:200,l:'200k tokens'},{v:1000,l:'1M tokens'}],200,v=>{
+  document.getElementById('budget').textContent=Math.round(v*0.2)+'k tokens';
+});
+document.querySelectorAll('[data-dd-model]').forEach(el=>{
+  const k=el.dataset.ddModel;
+  const opts=k==='embed'?MODELS.slice(3):MODELS.slice(0,3);
+  dropdown(el,opts,opts[0].v);
+});
 </script>
 </body>
 </html>
