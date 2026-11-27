@@ -1,0 +1,8 @@
+- insert:
+    - id: mem0
+      name: "@mem0/deepseek-plugin"
+      config:
+        userId: "wufuman"
+        # apiKey 不写在仓库里；通过 MEM0_API_KEY 环境变量提供
+        autoRecall: true
+        autoCapture: true
