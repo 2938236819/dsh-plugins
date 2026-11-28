@@ -1,0 +1,10 @@
+{
+  "name": "dsh-plugins",
+  "private": true,
+  "description": "DeepSeek Harness 插件合集（monorepo）",
+  "scripts": {
+    "list": "pnpm -r list --depth -1",
+    "pack:all": "pnpm -r --filter './packages/*' pack"
+  },
+  "devDependencies": {}
+}
