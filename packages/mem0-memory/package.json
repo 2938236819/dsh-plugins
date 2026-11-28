@@ -10,5 +10,11 @@
   "dependencies": {
     "@mem0/deepseek-plugin": "0.3.2"
   },
-  "description": "Mem0 长期记忆接入：自动回忆（system-prompt/assemble）、自动沉淀（session/event），并提供 search_memory / add_memory 两个工具。包装官方 @mem0/deepseek-plugin。"
+  "description": "Mem0 长期记忆接入：自动回忆（system-prompt/assemble）、自动沉淀（session/event），并提供 search_memory / add_memory 两个工具。包装官方 @mem0/deepseek-plugin。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/2938236819/dsh-plugins.git",
+    "directory": "packages/mem0-memory"
+  },
+  "license": "MIT"
 }

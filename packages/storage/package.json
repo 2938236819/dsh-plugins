@@ -28,7 +28,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/2938236819/dsh-storage.git"
+    "url": "git+https://github.com/2938236819/dsh-plugins.git",
+    "directory": "packages/storage"
   },
   "dsh": {
     "bundle": {

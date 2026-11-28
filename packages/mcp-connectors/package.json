@@ -31,5 +31,11 @@
   "dependencies": {
     "qrcode": "^1.5.4"
   },
-  "description": "Unified MCP connector manager for DeepSeek Harness: panel-based add/edit/toggle, token auth, per-session tool gating, WeChat (ClawBot) QR login & auto-reply."
+  "description": "Unified MCP connector manager for DeepSeek Harness: panel-based add/edit/toggle, token auth, per-session tool gating, WeChat (ClawBot) QR login & auto-reply.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/2938236819/dsh-plugins.git",
+    "directory": "packages/mcp-connectors"
+  },
+  "license": "MIT"
 }

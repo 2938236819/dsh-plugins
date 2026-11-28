@@ -1,0 +1,7 @@
+- insert:
+    - id: tdai-session-header
+      name: '@wfm-cn/dsh-tdai-session-header'
+      config:
+        headerName: x-deepseek-harness-session-id
+        providers:
+          - tdai

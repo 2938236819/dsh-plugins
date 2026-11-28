@@ -1,0 +1,32 @@
+{
+  "name": "@wfm-cn/dsh-tdai-session-header",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "把当前 DSH 会话 id 注入到 tdai Memory Proxy 的请求头（x-deepseek-harness-session-id），让代理能区分每个会话、正常弹团队选择表单并注入团队资产。",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "tdai",
+    "memory-proxy"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/2938236819/dsh-plugins.git",
+    "directory": "packages/tdai-session-header"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
