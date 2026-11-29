@@ -176,9 +176,10 @@
 
 ```
 ~/.dsh/memory-hub/
+  config.json       # hub 自身配置：各 provider 启用/探针频率档、tdai 连接参数（bundle config 为默认值层）
   state.json        # 各 provider 最近检查结果、状态机当前值（重启后恢复徽标）
   events.jsonl      # 观测日志（滚动 200 条）
-  queue/cognee.jsonl# 写入必达队列（WAL）
+  queue/cognee.jsonl# 写入必达队列（WAL，M2 启用）
 ~/.dsh/cognee-memory.json   # cognee 连接配置（唯一数据源，M2 起 hub 为唯一读写入口）
 ~/.dsh/cognee-api-key       # cognee 凭据（沿用，不动格式）
 ```
