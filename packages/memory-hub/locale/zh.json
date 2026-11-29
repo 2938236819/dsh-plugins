@@ -34,7 +34,6 @@
   "cogneeBaseUrl": "服务地址",
   "cogneeDataset": "数据集（dataset）",
   "cogneeApiKey": "API Key",
-  "cogneeReadonlyHint": "M1 版 cognee 地址与凭据只读，修改请前往 Cognee 设置页。",
   "eventsTitle": "观测日志",
   "eventsEmpty": "暂无观测事件。探针运行或点击「立即体检」后，这里会出现分层探测记录。",
   "saved": "已保存",
@@ -42,5 +41,6 @@
   "minAgo": "{n} 分钟前",
   "toastDown": "记忆「{name}」失联（已确认）",
   "toastRecovered": "记忆「{name}」已恢复",
-  "toastDegraded": "记忆「{name}」部分异常"
+  "toastDegraded": "记忆「{name}」部分异常",
+  "cogneeEditableHint": "修改后自动热生效，无需重启。"
 }

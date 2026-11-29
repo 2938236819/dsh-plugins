@@ -34,7 +34,6 @@
   "cogneeBaseUrl": "Base URL",
   "cogneeDataset": "Dataset",
   "cogneeApiKey": "API Key",
-  "cogneeReadonlyHint": "Cognee endpoint and credentials are read-only in M1. Edit them on the Cognee settings page.",
   "eventsTitle": "Event log",
   "eventsEmpty": "No events yet. Probes or a manual check will show layered results here.",
   "saved": "Saved",
@@ -42,5 +41,6 @@
   "minAgo": "{n} min ago",
   "toastDown": "Memory \"{name}\" lost (confirmed)",
   "toastRecovered": "Memory \"{name}\" recovered",
-  "toastDegraded": "Memory \"{name}\" degraded"
+  "toastDegraded": "Memory \"{name}\" degraded",
+  "cogneeEditableHint": "Changes apply automatically via hot reload."
 }

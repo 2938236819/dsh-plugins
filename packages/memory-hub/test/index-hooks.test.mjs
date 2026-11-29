@@ -138,8 +138,13 @@ async function request(route, method, path, bodyObj) {
 }
 
 /** 起一个接线好的环境：临时目录 + stub 调度器。 */
-async function setup({ config = {} } = {}) {
+async function setup({ config = {}, cogneeSettingsContent = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const cogneeSettingsFile = join(dir, 'cognee-memory.json')
+  const cogneeCredentialFile = join(dir, 'cognee-api-key')
+  if (cogneeSettingsContent !== null) {
+    await writeFile(cogneeSettingsFile, cogneeSettingsContent, 'utf8')
+  }
   const scheduler = createSchedulerStub()
   const ctx = createMockCtx()
   installStubs(ctx)
@@ -150,6 +155,8 @@ async function setup({ config = {} } = {}) {
       stateFile: join(dir, 'state.json'),
       eventsFile: join(dir, 'events.jsonl'),
       configFile: join(dir, 'config.json'),
+      cogneeSettingsFile,
+      cogneeCredentialFile,
       readConnection: async () => ({
         baseUrl: 'http://localhost:8000',
         datasetName: 'dsh',
@@ -159,7 +166,7 @@ async function setup({ config = {} } = {}) {
     },
   )
   const route = ctx._routes[0]
-  return { ctx, scheduler, route, dir }
+  return { ctx, scheduler, route, dir, cogneeSettingsFile, cogneeCredentialFile }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
@@ -308,6 +315,66 @@ test('POST /check：未知 provider 返回 400 unknown provider 且不触发探�
   assert.equal(res.status, 400)
   assert.equal(res.json().error, 'unknown provider')
   assert.equal(scheduler.probeCount, 0, '未知 provider 不得触发任何探针')
+})
+
+/* ---------------- cognee 连接段可编辑（M2-b 热重载配套） ---------------- */
+
+test('POST /config cognee 段：深合并 baseUrl/datasetName 两键，未知键保留，apiKey 文件不动', async () => {
+  const preset = JSON.stringify({
+    baseUrl: 'http://localhost:8000',
+    datasetName: 'dsh',
+    autoRecall: false,
+    topK: 7,
+  })
+  const { route, cogneeSettingsFile, cogneeCredentialFile } = await setup({ cogneeSettingsContent: preset })
+  await writeFile(cogneeCredentialFile, 'sk-do-not-touch', 'utf8')
+
+  const res = await request(route, 'POST', '/config', {
+    cognee: { baseUrl: 'http://10.0.0.5:8000', datasetName: 'proj-x' },
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.json().ok, true)
+
+  const stored = JSON.parse(await readFile(cogneeSettingsFile, 'utf8'))
+  assert.equal(stored.baseUrl, 'http://10.0.0.5:8000')
+  assert.equal(stored.datasetName, 'proj-x')
+  assert.equal(stored.autoRecall, false, '未知/其它键必须保留')
+  assert.equal(stored.topK, 7, '未知/其它键必须保留')
+  assert.equal((await readFile(cogneeCredentialFile, 'utf8')).trim(), 'sk-do-not-touch', '凭据文件未被误动')
+})
+
+test('POST /config cognee 段：坏 JSON 起点也能写（视为 {}）', async () => {
+  const { route, cogneeSettingsFile } = await setup({ cogneeSettingsContent: '{not valid json' })
+  const res = await request(route, 'POST', '/config', { cognee: { baseUrl: 'http://x:1', datasetName: 'y' } })
+  assert.equal(res.status, 200)
+  const stored = JSON.parse(await readFile(cogneeSettingsFile, 'utf8'))
+  assert.equal(stored.baseUrl, 'http://x:1')
+  assert.equal(stored.datasetName, 'y')
+})
+
+test('POST /config cognee 段：apiKey 非空时写凭据文件', async () => {
+  const { route, cogneeCredentialFile } = await setup()
+  const res = await request(route, 'POST', '/config', { cognee: { apiKey: 'sk-test123456' } })
+  assert.equal(res.status, 200)
+  assert.equal((await readFile(cogneeCredentialFile, 'utf8')).trim(), 'sk-test123456')
+})
+
+test('POST /config cognee 段：空 apiKey / 缺失字段不覆盖既有值', async () => {
+  const preset = JSON.stringify({ baseUrl: 'http://keep:1', datasetName: 'keep-ds' })
+  const { route, cogneeSettingsFile, cogneeCredentialFile } = await setup({ cogneeSettingsContent: preset })
+  const res = await request(route, 'POST', '/config', { cognee: { baseUrl: '', datasetName: '  ' } })
+  assert.equal(res.status, 200)
+  const stored = JSON.parse(await readFile(cogneeSettingsFile, 'utf8'))
+  assert.equal(stored.baseUrl, 'http://keep:1', '空值不覆盖')
+  assert.equal(stored.datasetName, 'keep-ds', '空白值不覆盖')
+  await assert.rejects(() => readFile(cogneeCredentialFile, 'utf8'), '空 apiKey 不应创建凭据文件')
+})
+
+test('GET /config：cognee 段含 editable:true', async () => {
+  const { route } = await setup()
+  const res = await request(route, 'GET', '/config')
+  assert.equal(res.status, 200)
+  assert.equal(res.json().cognee.editable, true)
 })
 
 // 注意：该用例必须在「启动时 tdai adapter 吃到 config.json 覆盖层」之前跑——

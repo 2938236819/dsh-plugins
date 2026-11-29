@@ -23,6 +23,8 @@ import {
   createCogneeAdapter,
   createTdaiAdapter,
   readCogneeConnection,
+  DEFAULT_COGNEE_SETTINGS_FILE,
+  DEFAULT_COGNEE_CREDENTIAL_FILE,
   DEFAULT_TDAI_BASE_URL,
   DEFAULT_TDAI_SERVICE_ID,
   PROBE_CONVERSATION_ID,
@@ -138,6 +140,15 @@ export function apply(ctx, config = {}, options = {}) {
   const paths = resolvePaths(options)
   const readConnection =
     typeof options?.readConnection === 'function' ? options.readConnection : readCogneeConnection
+  // cognee 连接文件写路径（与 readCogneeConnection 默认读路径同源），测试可注入临时目录。
+  const cogneeSettingsFile =
+    typeof options?.cogneeSettingsFile === 'string' && options.cogneeSettingsFile
+      ? options.cogneeSettingsFile
+      : DEFAULT_COGNEE_SETTINGS_FILE
+  const cogneeCredentialFile =
+    typeof options?.cogneeCredentialFile === 'string' && options.cogneeCredentialFile
+      ? options.cogneeCredentialFile
+      : DEFAULT_COGNEE_CREDENTIAL_FILE
   const makeScheduler =
     typeof options?.schedulerFactory === 'function'
       ? options.schedulerFactory
@@ -400,8 +411,32 @@ export function apply(ctx, config = {}, options = {}) {
           datasetName: conn.datasetName,
           // 只发掩码，绝不下发明文 key。
           apiKeyHint: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : '',
+          // M2-b：cognee-memory 侧已支持热重载，面板三字段可编辑。
+          editable: true,
         },
       }
+    }
+
+    /**
+     * cognee 连接段写入：读 cognee-memory.json（坏 JSON 视为 {}）→
+     * 仅深合并 baseUrl / datasetName 两键（其余未知键原样保留）→ 写回；
+     * apiKey 非空时另写凭据文件。单用户场景，同步读改写即可，先读后写不留整文件覆盖路径。
+     */
+    async function writeCogneeConnection(patch) {
+      if (!isPlainObject(patch)) return
+      const stored = await readJsonFileSafe(cogneeSettingsFile)
+      const next = { ...stored }
+      if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) next.baseUrl = patch.baseUrl.trim()
+      if (typeof patch.datasetName === 'string' && patch.datasetName.trim()) next.datasetName = patch.datasetName.trim()
+      await mkdir(dirname(cogneeSettingsFile), { recursive: true })
+      await writeFile(cogneeSettingsFile, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+      const apiKey = typeof patch.apiKey === 'string' ? patch.apiKey.trim() : ''
+      if (apiKey) {
+        await mkdir(dirname(cogneeCredentialFile), { recursive: true })
+        await writeFile(cogneeCredentialFile, apiKey, 'utf8')
+        log('info', 'memory-hub: cognee API Key 已更新 %s', cogneeCredentialFile)
+      }
+      log('info', 'memory-hub: cognee 连接配置已写入 %s（cognee-memory 将热重载）', cogneeSettingsFile)
     }
 
     async function writeConfigFile(nextHub) {
@@ -450,6 +485,10 @@ export function apply(ctx, config = {}, options = {}) {
             }
             if (method === 'POST' && path === '/config') {
               const body = await readJsonBody(req)
+              // cognee 连接段（baseUrl/datasetName/apiKey）走独立写路径，不进 hub 归一化。
+              if (isPlainObject(body?.cognee)) {
+                await writeCogneeConnection(body.cognee)
+              }
               const incoming = isPlainObject(body?.hub) ? body.hub : body
               const nextHub = normalizeHubConfig(deepMerge(hubConfig, incoming))
               await writeConfigFile(nextHub)

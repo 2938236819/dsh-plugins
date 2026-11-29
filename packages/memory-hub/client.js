@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
         cogneeBaseUrl: '服务地址',
         cogneeDataset: '数据集（dataset）',
         cogneeApiKey: 'API Key',
-        cogneeReadonlyHint: 'M1 版 cognee 地址与凭据只读，修改请前往 Cognee 设置页。',
+        cogneeEditableHint: '修改后自动热生效，无需重启。',
         eventsTitle: '观测日志',
         eventsEmpty: '暂无观测事件。探针运行或点击「立即体检」后，这里会出现分层探测记录。',
         saved: '已保存',
@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
         cogneeBaseUrl: 'Base URL',
         cogneeDataset: 'Dataset',
         cogneeApiKey: 'API Key',
-        cogneeReadonlyHint: 'Cognee endpoint and credentials are read-only in M1. Edit them on the Cognee settings page.',
+        cogneeEditableHint: 'Changes apply automatically via hot reload.',
         eventsTitle: 'Event log',
         eventsEmpty: 'No events yet. Probes or a manual check will show layered results here.',
         saved: 'Saved',
@@ -626,11 +626,19 @@ window.__ModuleLoader__.load({
         refresh()
       }
 
-      const saveConfig = async (patch) => {
+      const saveConfig = async (patch, cogneePatch) => {
         setConfigMsg('')
-        const r = await call('POST', '/config', { hub: { providers: patch } })
+        const payload = {}
+        if (patch) payload.hub = { providers: patch }
+        if (cogneePatch) payload.cognee = cogneePatch
+        const r = await call('POST', '/config', payload)
         if (!r.ok) { setConfigMsg(t('configSaveFailed')); return false }
-        setConfig((c) => ({ ...(c ?? {}), hub: { ...(c?.hub ?? {}), ...(r.value?.hub ?? {}) } }))
+        if (cogneePatch) {
+          // cognee 连接段落盘后重新拉取：apiKeyHint 掩码与实际值以文件为准。
+          call('GET', '/config').then((rr) => { if (rr.ok) setConfig(rr.value) }).catch(() => {})
+        } else {
+          setConfig((c) => ({ ...(c ?? {}), hub: { ...(c?.hub ?? {}), ...(r.value?.hub ?? {}) } }))
+        }
         return true
       }
 
@@ -700,6 +708,32 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [flash])
 
+      // cognee 可编辑字段草稿（M2-b 热重载配套）：配置加载后回填；失焦保存。
+      const [cogDraft, setCogDraft] = useState(null)
+      useEffect(() => {
+        setCogDraft({
+          baseUrl: cogneeInfo?.baseUrl ?? '',
+          datasetName: cogneeInfo?.datasetName ?? '',
+          apiKey: '',
+        })
+      }, [cogneeInfo?.baseUrl, cogneeInfo?.datasetName])
+      const saveCogneeField = (field) => async () => {
+        if (!cogDraft) return
+        const value = String(cogDraft[field] ?? '').trim()
+        if (field === 'apiKey') {
+          if (!value) return // 空值 = 不修改凭据
+        } else if (value === String(cogneeInfo?.[field] ?? '')) {
+          return
+        }
+        const okDone = await onSave(null, field === 'apiKey' ? { apiKey: value } : { [field]: value })
+        if (okDone) {
+          setConfigFlash(t('saved'))
+          setCogDraft((d) => ({ ...(d ?? {}), [field]: field === 'apiKey' ? '' : value }))
+        } else {
+          setCogDraft((d) => ({ ...(d ?? {}), [field]: field === 'apiKey' ? '' : String(cogneeInfo?.[field] ?? '') }))
+        }
+      }
+
       const setTier = async (next) => {
         if (next === tier) return
         const okDone = await onSave({ [id]: { tier: next } })
@@ -765,14 +799,27 @@ window.__ModuleLoader__.load({
             : h(React.Fragment, null,
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeBaseUrl')),
-                  h('input', { className: 'mhy-input', value: cogneeInfo?.baseUrl ?? '', disabled: true, readOnly: true })),
+                  h('input', {
+                    className: 'mhy-input', value: cogDraft?.baseUrl ?? '',
+                    onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
+                    onBlur: saveCogneeField('baseUrl'),
+                  })),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeDataset')),
-                  h('input', { className: 'mhy-input', value: cogneeInfo?.datasetName ?? '', disabled: true, readOnly: true })),
+                  h('input', {
+                    className: 'mhy-input', value: cogDraft?.datasetName ?? '',
+                    onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), datasetName: e.target.value })),
+                    onBlur: saveCogneeField('datasetName'),
+                  })),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeApiKey')),
-                  h('input', { className: 'mhy-input', value: cogneeInfo?.apiKeyHint || '—', disabled: true, readOnly: true })),
-                h('div', { className: 'mhy-hint' }, t('cogneeReadonlyHint')))))
+                  h('input', {
+                    className: 'mhy-input', type: 'password', value: cogDraft?.apiKey ?? '',
+                    placeholder: cogneeInfo?.apiKeyHint || '—',
+                    onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value })),
+                    onBlur: saveCogneeField('apiKey'),
+                  })),
+                h('div', { className: 'mhy-hint' }, t('cogneeEditableHint')))))
     }
 
     /* ================= 样式（守卫变量优先，主题 token 兜底，硬编码保底） ================= */
