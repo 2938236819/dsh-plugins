@@ -205,6 +205,11 @@ export function createCogneeClient(options = {}) {
         if (message.includes('No searchable memory') || message.includes('NoDataError')) return []
         throw new Error(`Cognee search 失败: ${message || 'HTTP 404'}`)
       }
+      if (res.status === 401 && cachedKey) {
+        // key 可能已在 Cognee 侧轮换：清缓存重读凭据文件再试一次
+        cachedKey = ''
+        return search(query, limit, timeoutMs)
+      }
       throw new Error(`Cognee search 失败: HTTP ${res.status}`)
     }
     const data = await res.json()
@@ -225,7 +230,13 @@ export function createCogneeClient(options = {}) {
       { method: 'POST', headers: await headers(), body: form },
       writeTimeoutMs,
     )
-    if (!res.ok) throw new Error(`Cognee add 失败: HTTP ${res.status}`)
+    if (!res.ok) {
+      if (res.status === 401 && cachedKey) {
+        cachedKey = ''
+        return add(text)
+      }
+      throw new Error(`Cognee add 失败: HTTP ${res.status}`)
+    }
 
     maybeCognify()
     return res.json().catch(() => ({}))
@@ -242,7 +253,13 @@ export function createCogneeClient(options = {}) {
       },
       cognifyTimeoutMs,
     )
-    if (!res.ok) throw new Error(`Cognee cognify 失败: HTTP ${res.status}`)
+    if (!res.ok) {
+      if (res.status === 401 && cachedKey) {
+        cachedKey = ''
+        return cognify()
+      }
+      throw new Error(`Cognee cognify 失败: HTTP ${res.status}`)
+    }
     return res.json().catch(() => ({}))
   }
 
@@ -291,6 +308,9 @@ export function createCogneeClient(options = {}) {
     maxChars,
     hasApiKey: Boolean(cachedKey),
     resolveApiKey,
+    invalidateApiKey() {
+      cachedKey = ''
+    },
   }
 }
 

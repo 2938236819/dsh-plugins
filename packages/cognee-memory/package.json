@@ -1,6 +1,6 @@
 {
   "name": "@wfm-cn/dsh-cognee-memory",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "description": "把本地 Cognee 知识库接进 DSH：自动召回（system-prompt 钩子）+ 自动捕获（session 钩子）+ cognee_search / cognee_remember / cognee_cognify 三个工具。",
   "keywords": [
