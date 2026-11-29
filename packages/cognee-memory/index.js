@@ -21,6 +21,7 @@
  */
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFileSync, watch as fsWatch } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -99,18 +100,18 @@ export function normalizeSettings(input = {}) {
   }
 }
 
-async function readSettingsFile() {
+async function readSettingsFile(settingsFile = SETTINGS_FILE) {
   try {
-    const raw = await readFile(SETTINGS_FILE, 'utf8')
+    const raw = await readFile(settingsFile, 'utf8')
     return JSON.parse(raw)
   } catch {
     return {}
   }
 }
 
-async function writeSettingsFile(settings) {
-  await mkdir(dirname(SETTINGS_FILE), { recursive: true })
-  await writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8')
+async function writeSettingsFile(settings, settingsFile = SETTINGS_FILE) {
+  await mkdir(dirname(settingsFile), { recursive: true })
+  await writeFile(settingsFile, JSON.stringify(settings, null, 2), 'utf8')
 }
 
 /** 从 DSH 消息对象里尽量稳定地取出文本。 */
@@ -342,9 +343,19 @@ function sendJson(res, status, payload) {
 export function apply(ctx, config = {}) {
   const log = (level, ...args) => ctx.logger?.[level]?.(...args)
 
+  // 文件路径可注入（测试用）：默认仍是 ~/.dsh/ 下的固定路径。
+  const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '')
+  const settingsFile = str(config.settingsFile) || SETTINGS_FILE
+  const credentialFile = str(config.credentialFile) || DEFAULT_CREDENTIAL_FILE
+  const debounceMs = toPositiveInt(config.hotReloadDebounceMs, 300)
+  const onSettingsApplied = typeof config.onSettingsApplied === 'function' ? config.onSettingsApplied : null
+
   // settings 是活对象：设置页保存后整体替换，钩子每次读取最新值。
   let settings = normalizeSettings(config)
-  let client = createCogneeClient(settings)
+  let client = createCogneeClient({ ...settings, credentialFile })
+  if (onSettingsApplied) {
+    try { onSettingsApplied(settings, client) } catch { /* 测试探针异常不影响主流程 */ }
+  }
 
   // ── 写入必达队列（WAL + 退避补写）──────────────────────────────────────────
   // addFn 闭包读当前 client：设置页热更后自动用新 client。
@@ -360,13 +371,116 @@ export function apply(ctx, config = {}) {
   // cordis 语义：effect 回调立即执行，返回值（若是函数）作为卸载清理回调。
   ctx.effect(() => queue.dispose)
 
+  // ── 配置热重载（M2-b）─────────────────────────────────────────────────────
+  // 对 settings 文件与 apiKey 凭据文件挂 fs.watch（macOS/Linux 对单文件均可靠；
+  // fs.watchFile 是 stat 轮询，延迟最低 1s 且更费 IO，故选 fs.watch）。
+  // 触发后防抖 debounceMs 再处理；内容与上次读到的原始内容相同则 no-op——
+  // 这同时消化了「设置页保存 → writeSettingsFile → watch 触发」的并发场景。
+  let lastSettingsRaw = null
+  let lastCredentialRaw = null
+  const debounceTimers = new Set()
+  const watchers = []
+
+  function debounce(fn) {
+    const timer = setTimeout(() => {
+      debounceTimers.delete(timer)
+      fn()
+    }, debounceMs)
+    debounceTimers.add(timer)
+  }
+
+  function reloadSettings() {
+    let raw = null
+    try {
+      raw = readFileSync(settingsFile, 'utf8')
+    } catch {
+      return // 文件被删：保持现有配置，等它重新出现
+    }
+    if (raw === lastSettingsRaw) return
+    lastSettingsRaw = raw
+    let stored = {}
+    try {
+      stored = JSON.parse(raw)
+    } catch {
+      stored = {}
+    }
+    if (!stored || typeof stored !== 'object') stored = {}
+    settings = normalizeSettings({ ...config, ...stored })
+    client = createCogneeClient({ ...settings, credentialFile })
+    log('info', 'cognee-memory: 检测到配置文件变更，已热重载 %s', settingsFile)
+    if (onSettingsApplied) {
+      try { onSettingsApplied(settings, client) } catch { /* 测试探针异常不影响主流程 */ }
+    }
+  }
+
+  function reloadCredential() {
+    let raw = null
+    try {
+      raw = readFileSync(credentialFile, 'utf8')
+    } catch {
+      return
+    }
+    if (raw === lastCredentialRaw) return
+    lastCredentialRaw = raw
+    // client 是活引用（重载/保存都会整体替换），清缓存让下次请求重读文件。
+    client.invalidateApiKey()
+    log('info', 'cognee-memory: 检测到 API Key 文件变更，已失效缓存 %s', credentialFile)
+  }
+
+  function watchFileHotReload(filePath, onChange) {
+    const watchTarget = () => {
+      try {
+        const watcher = fsWatch(filePath, () => debounce(onChange))
+        watchers.push(watcher)
+        return true
+      } catch (error) {
+        // 目标文件尚不存在（ENOENT）：watch 其父目录，等它出现后再挂文件 watcher。
+        // 其它错误（平台不支持等）：静默降级，绝不抛出阻断启动。
+        if (error?.code !== 'ENOENT') {
+          log('warn', 'cognee-memory: 热重载 watch 不可用（%s）：%s', filePath, error instanceof Error ? error.message : String(error))
+          return true
+        }
+        try {
+          const dirWatcher = fsWatch(dirname(filePath), (_event, filename) => {
+            if (filename && filePath.endsWith(filename)) {
+              try { dirWatcher.close() } catch { /* 已关闭则忽略 */ }
+              if (watchTarget()) debounce(onChange) // 文件刚被创建，这本身就是一次变更
+            }
+          })
+          watchers.push(dirWatcher)
+          return true
+        } catch (dirError) {
+          log('warn', 'cognee-memory: 热重载 watch 不可用（%s）：%s', filePath, dirError instanceof Error ? dirError.message : String(dirError))
+          return true
+        }
+      }
+    }
+    watchTarget()
+  }
+
+  watchFileHotReload(settingsFile, reloadSettings)
+  watchFileHotReload(credentialFile, reloadCredential)
+
+  // dispose：关 watcher + 清防抖 timer。
+  ctx.effect(() => () => {
+    for (const watcher of watchers) {
+      try { watcher.close() } catch { /* 已关闭则忽略 */ }
+    }
+    for (const timer of debounceTimers) clearTimeout(timer)
+    debounceTimers.clear()
+  })
+
   // 启动时把落盘的覆盖项读进来（异步，不阻塞 apply）。
-  void readSettingsFile()
+  void readSettingsFile(settingsFile)
     .then((stored) => {
       if (!stored || Object.keys(stored).length === 0) return
+      try { lastSettingsRaw = readFileSync(settingsFile, 'utf8') } catch { /* 罕见竞态：留给下次 watch */ }
       settings = normalizeSettings({ ...config, ...stored })
-      client = createCogneeClient(settings)
-      log('info', 'cognee-memory: 已加载设置文件 %s', SETTINGS_FILE)
+      client = createCogneeClient({ ...settings, credentialFile })
+      if (onSettingsApplied) {
+        try { onSettingsApplied(settings, client) } catch { /* 测试探针异常不影响主流程 */ }
+      }
+      log('info', 'cognee-memory: 已加载设置文件 %s', settingsFile)
     })
     .catch(() => {})
 
@@ -572,7 +686,7 @@ export function apply(ctx, config = {}) {
         settings,
         defaults: DEFAULTS,
         searchTypes: SEARCH_TYPES,
-        paths: { settingsFile: SETTINGS_FILE, credentialFile: DEFAULT_CREDENTIAL_FILE },
+        paths: { settingsFile, credentialFile },
         hasApiKey: Boolean(key),
         apiKeyHint: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : '',
         queue: { size: queue.size(), lastError: queueLastError },
@@ -604,7 +718,7 @@ export function apply(ctx, config = {}) {
               const body = await readJsonBody(req)
               settings = normalizeSettings({ ...settings, ...body })
               client = createCogneeClient(settings)
-              await writeSettingsFile(settings)
+              await writeSettingsFile(settings, settingsFile)
               sendJson(res, 200, { ok: true, ...(await state()) })
               return
             }
