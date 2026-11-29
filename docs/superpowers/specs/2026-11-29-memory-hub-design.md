@@ -73,8 +73,8 @@
 与 `cognee-memory` 的关系（避免双包纠缠）：
 
 - **M1**：hub 完全只读旁观，不碰 `cognee-memory`；探针所需连接参数（baseUrl / dataset / api-key 路径）**读取同一份** `~/.dsh/cognee-memory.json` 与 `~/.dsh/cognee-api-key`。
-- **M2**：`cognee-memory` 的自动捕获与 `cognee_remember` 改为优先调用 hub 的写入服务（hub 注入 `memoryHub` 服务；不在场时回退现有直连逻辑，保证该包独立可用）；配置读取同样优先 hub（仍以 `~/.dsh/cognee-memory.json` 为落盘文件，hub 成为唯一读写入口，`cognee-memory` 的设置页路由保留但代理到 hub）。
-- 回滚开关：`cognee-memory` 配置新增 `writeViaHub`（默认 true），置 false 即回退旧直连路径。
+- **M2（Ruling 2026-11-29 修订：队列归写入所有方）**：写入必达队列实现在 `cognee-memory` 包内（新模块 WAL + 指数退避 30s→2m→10m→30m 封顶 + 恢复补写），理由：写入方与 WAL 生命周期同体、无需跨插件服务契约、cognee-memory 保持独立可用；hub 负责观测（面板展示队列深度）与恢复触发（down→healthy 时调 cognee-memory 的 flush 路由）。`cognee-memory` 配置新增 `captureRetry`（默认 true），置 false 回退旧的 fire-and-forget 直写。
+- **M2 配置可编辑**：cognee-memory 对 `~/.dsh/cognee-memory.json` 与 `~/.dsh/cognee-api-key` 增加 fs.watch 防抖热重载（自身设置页与 hub 面板两个写入口都即时生效）；hub 面板 cognee 字段解除只读，POST /config 允许写 cognee 段（深合并落盘同一文件，不覆盖未知键）。
 
 ## 5. 三层健康模型
 
@@ -116,14 +116,14 @@
 - 连接参数：`baseUrl`（默认 `http://localhost:8000`）、`datasetName`、API Key（`~/.dsh/cognee-api-key` 或环境变量 `COGNEE_API_KEY`，请求头 `x-api-key`；**不是 Bearer**——已按现有 `createCogneeClient` 行为核实）。
 - L1：`GET /health`（2xx 即过；连接拒绝/超时 → L1 失败）。
 - L2：`POST /api/v1/search`，body `{query:'memory-hub ping', searchType:'CHUNKS', datasets:[dataset], topK:1, onlyContext:true}`；HTTP 200 或 404(NoDataError) 均判通过；401 → 判"凭证失效"（重读凭据文件一次后仍 401 才判失败，沿用现有 401 重读逻辑）。
-- L3 回读：写入时记录指纹（取写入文本前 24 字的规范化子串 + 时间戳），默认 120s 后 `POST /api/v1/search` 查询该指纹，命中任一片段即确认。回读不命中不直接判红——升 **degraded** 并在日志注明"写入已受理但未检索到（可能待 cognify）"，因为 cognee 的 add 后未建图内容 CHUNKS 也可检索（切片入库即入向量），若持续 2 个周期仍未命中才升 down（此时大概率 embedding 或存储故障）。
+- L3 回读（M3，hub 统一实现，与 tdai 同一引擎）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹，默认 120s 后 `POST /api/v1/search`（CHUNKS）查询该指纹，命中任一片段即确认。回读不命中不直接判红——升 **degraded** 并在日志注明"写入已受理但未检索到（可能待 cognify）"，因为 cognee 的 add 未建图内容 CHUNKS 也可检索（切片入库即入向量），若持续 2 个周期仍未命中才升 down（此时大概率 embedding 或存储故障）。
 
 ### 6.2 tdai 适配器
 
-- 连接参数：`baseUrl`（默认 **`http://localhost:8096`**，不再用容器 IP——见 §15 环境事实）、`serviceId`（默认 `default`）、`conversationId`（探针用当前活跃会话 id；取不到时用固定探针标识 `memory-hub-probe`）。
+- 连接参数：`baseUrl`（默认 **`http://localhost:8096`**，不再用容器 IP——见 §15 环境事实）、`serviceId`（默认 `default`）、`conversationId`（~~探针用当前活跃会话 id；取不到时用固定探针标识 `memory-hub-probe`~~ **Ruling 2026-11-29 作废**：proxy 拒绝未初始化会话（401 session not initialized），固定 id 被实证否定；探针身份 = 运行时跟踪的活跃会话 id，无活跃会话时 L2 返回 `no-session` ⇒ degraded）。
 - 请求头：`x-tdai-service-id` + `x-conversation-id`，与现有 memory-bridge 用法一致。
 - L1+L2 合并探针：`POST /memory-bridge/v3/atomic/search` body `{query:'cognee', limit:1}`；能连上且信封 `code===0` 即 L1+L2 通过（该调用同时穿过 proxy → memory-core → 向量检索，一次探活覆盖全链路）。
-- L3 回读：记录每轮 `turn/end` 后用户消息前 24 字指纹，默认 180s 后 `POST /memory-bridge/v3/conversation/search` 查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。
+- L3 回读（M3，hub 统一实现，M2 后动工）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹，默认 180s 后 `POST /memory-bridge/v3/conversation/search` 查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。
 - **能力边界（面板固定文案）**：tdai 异常期间的新记忆本插件无法补写（写路径在 harness 主链路），只能提示尽快检查 tdai 服务。
 
 ## 7. 调度与防误报
