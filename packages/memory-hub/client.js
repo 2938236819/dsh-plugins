@@ -783,15 +783,16 @@ window.__ModuleLoader__.load({
 .mhy-card-config{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
 .mhy-field{display:flex;flex-direction:column;gap:4px;font-size:12px}
 .mhy-field-label{color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
-.mhy-input,.mhy-select-btn{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;width:100%;box-sizing:border-box}
+.mhy-input,.mhy-select-btn{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;box-sizing:border-box}
+.mhy-input{width:100%}
 .mhy-input:disabled{opacity:.6;cursor:not-allowed}
-/* 组件式下拉（TierSelect）：按钮与输入框同款视觉 + popover 列表 */
-.mhy-select-wrap{position:relative}
-.mhy-select-btn{display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left}
+/* 组件式下拉（TierSelect）：按钮同输入框视觉但宽度自适应内容（fit-content），popover 左对齐锚定按钮下方 */
+.mhy-select-wrap{position:relative;width:fit-content;max-width:100%}
+.mhy-select-btn{display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;min-width:96px;max-width:100%}
 .mhy-select-btn:hover{border-color:var(--mhy-brand-l1, var(--dsw-alias-brand-primary, #0969da))}
 .mhy-select-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mhy-select-arrow{flex:none;font-size:9px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
-.mhy-select-pop{position:absolute;top:calc(100% + 4px);right:0;min-width:180px;max-width:min(240px, 90vw);background:var(--dsw-alias-bg-overlay, #ffffff);border:1px solid var(--mhy-line-ovl, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;display:flex;flex-direction:column;gap:1px;z-index:1200;color:var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328))}
+.mhy-select-pop{position:absolute;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:min(260px, 90vw);background:var(--dsw-alias-bg-overlay, #ffffff);border:1px solid var(--mhy-line-ovl, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;display:flex;flex-direction:column;gap:1px;z-index:1200;color:var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328))}
 .mhy-select-item{display:flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328));font:inherit;font-size:12px;padding:7px 8px;border-radius:6px;cursor:pointer;text-align:left;white-space:nowrap}
 .mhy-select-item:hover{background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12))}
 .mhy-select-item-active{color:var(--mhy-brand-ovl, var(--dsw-alias-brand-primary, #0969da));font-weight:600}
