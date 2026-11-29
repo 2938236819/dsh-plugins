@@ -1,0 +1,370 @@
+/**
+ * Task 2 判定表钉死测试：cognee / tdai 适配器 L1+L2 探针。
+ * 每个用例对应 brief 判定表一行。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  PROBE_TIMEOUTS,
+  createCogneeAdapter,
+  createTdaiAdapter,
+  readCogneeConnection,
+} from '../adapters.js'
+import { startMockServer, getClosedPort, delay } from './helpers/mock-server.mjs'
+
+const ENV_NAME = 'MEMORY_HUB_TEST_COGNEE_KEY'
+
+async function withTmpFiles(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-t2-'))
+  try {
+    return await run({
+      dir,
+      settingsFile: join(dir, 'cognee-memory.json'),
+      credentialFile: join(dir, 'cognee-api-key'),
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+function baseOpts(extra = {}) {
+  return {
+    baseUrl: undefined,
+    apiKeyEnv: ENV_NAME,
+    ...extra,
+  }
+}
+
+delete process.env[ENV_NAME]
+
+/* ================= PROBE_TIMEOUTS ================= */
+
+test('PROBE_TIMEOUTS = { light: 3000, medium: 10000 }', () => {
+  assert.deepEqual(PROBE_TIMEOUTS, { light: 3000, medium: 10000 })
+})
+
+/* ================= cognee probeLight ================= */
+
+test('cognee L1: health 200 → ok', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { status: 'ok' }))
+  try {
+    const adapter = createCogneeAdapter(baseOpts({ baseUrl: srv.url }))
+    const r = await adapter.probeLight()
+    assert.equal(r.code, 'ok')
+    assert.equal(r.ok, true)
+    assert.equal(r.layer, 'L1')
+    assert.equal(typeof r.latencyMs, 'number')
+    assert.equal(typeof r.detail, 'string')
+    assert.equal(srv.requests[0].method, 'GET')
+    assert.equal(srv.requests[0].url, '/health')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L1: 401 → auth', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 401, { detail: 'unauthorized' }))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeLight()
+    assert.equal(r.code, 'auth')
+    assert.equal(r.ok, false)
+    assert.equal(r.layer, 'L1')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L1: 403 → auth', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 403, {}))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeLight()
+    assert.equal(r.code, 'auth')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L1: 500 → server', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 500, { detail: 'boom' }))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeLight()
+    assert.equal(r.code, 'server')
+    assert.equal(r.ok, false)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L1: 拒连 → unreachable', async () => {
+  const port = await getClosedPort()
+  const r = await createCogneeAdapter(baseOpts({ baseUrl: `http://127.0.0.1:${port}` })).probeLight()
+  assert.equal(r.code, 'unreachable')
+  assert.equal(r.ok, false)
+  assert.equal(r.layer, 'L1')
+})
+
+test('cognee L1: 服务端不响应 + abort → timeout', async () => {
+  const srv = await startMockServer(async (req, res, h) => {
+    await h.delay(2000)
+    res.end()
+  })
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url, lightTimeoutMs: 120 })).probeLight()
+    assert.equal(r.code, 'timeout')
+    assert.equal(r.ok, false)
+    assert.ok(r.latencyMs < 2000)
+  } finally {
+    await srv.close()
+  }
+})
+
+/* ================= cognee probeMedium ================= */
+
+test('cognee L2: search 200 → ok，请求体与 x-api-key 头照判定表', async () => {
+  await withTmpFiles(async ({ settingsFile, credentialFile }) => {
+    await writeFile(settingsFile, JSON.stringify({ baseUrl: '', datasetName: 'dsh' }))
+    await writeFile(credentialFile, 'file-key-123')
+    const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, []))
+    try {
+      const adapter = createCogneeAdapter(baseOpts({
+        settingsFile,
+        credentialFile,
+        baseUrl: srv.url,
+      }))
+      const r = await adapter.probeMedium()
+      assert.equal(r.code, 'ok')
+      assert.equal(r.ok, true)
+      assert.equal(r.layer, 'L2')
+      const req0 = srv.requests[0]
+      assert.equal(req0.method, 'POST')
+      assert.equal(req0.url, '/api/v1/search')
+      assert.equal(req0.headers['x-api-key'], 'file-key-123')
+      assert.equal(req0.headers.authorization, undefined)
+      const body = JSON.parse(req0.body)
+      assert.deepEqual(body, {
+        query: 'memory-hub ping',
+        searchType: 'CHUNKS',
+        datasets: ['dsh'],
+        onlyContext: true,
+        topK: 1,
+      })
+    } finally {
+      await srv.close()
+    }
+  })
+})
+
+test('cognee L2: 404 detail 含 NoDataError → ok (no-data)', async () => {
+  const srv = await startMockServer((req, res, h) =>
+    h.sendJson(res, 404, { detail: 'NoDataError: no memory found' }))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeMedium()
+    assert.equal(r.code, 'no-data')
+    assert.equal(r.ok, true)
+    assert.equal(r.layer, 'L2')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L2: 404 detail 含 No searchable memory → ok (no-data)', async () => {
+  const srv = await startMockServer((req, res, h) =>
+    h.sendJson(res, 404, { detail: 'No searchable memory in dataset' }))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeMedium()
+    assert.equal(r.code, 'no-data')
+    assert.equal(r.ok, true)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L2: 404 但 detail 不含空库标记 → server', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 404, { detail: 'route missing' }))
+  try {
+    const r = await createCogneeAdapter(baseOpts({ baseUrl: srv.url })).probeMedium()
+    assert.equal(r.code, 'server')
+    assert.equal(r.ok, false)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('cognee L2: 401 → 清凭据缓存重读文件重试一次成功 → ok', async () => {
+  await withTmpFiles(async ({ settingsFile, credentialFile }) => {
+    await writeFile(credentialFile, 'new-key-456')
+    const srv = await startMockServer((req, res, h) => {
+      if (req.headers['x-api-key'] === 'new-key-456') return h.sendJson(res, 200, [])
+      h.sendJson(res, 401, { detail: 'expired' })
+    })
+    try {
+      const adapter = createCogneeAdapter(baseOpts({
+        baseUrl: srv.url,
+        settingsFile,
+        credentialFile,
+        apiKey: 'stale-key-111', // 注入的旧 key 优先 → 第一次 401
+      }))
+      const r = await adapter.probeMedium()
+      assert.equal(r.code, 'ok')
+      assert.equal(r.ok, true)
+      assert.equal(srv.requests.length, 2, '应恰好重试一次')
+      assert.equal(srv.requests[0].headers['x-api-key'], 'stale-key-111')
+      assert.equal(srv.requests[1].headers['x-api-key'], 'new-key-456')
+    } finally {
+      await srv.close()
+    }
+  })
+})
+
+test('cognee L2: 401 重试后仍 401 → auth', async () => {
+  await withTmpFiles(async ({ settingsFile, credentialFile }) => {
+    await writeFile(credentialFile, 'still-bad')
+    const srv = await startMockServer((req, res, h) => h.sendJson(res, 401, { detail: 'nope' }))
+    try {
+      const adapter = createCogneeAdapter(baseOpts({
+        baseUrl: srv.url,
+        settingsFile,
+        credentialFile,
+        apiKey: 'bad-inject',
+      }))
+      const r = await adapter.probeMedium()
+      assert.equal(r.code, 'auth')
+      assert.equal(r.ok, false)
+      assert.equal(srv.requests.length, 2, '只重试一次')
+    } finally {
+      await srv.close()
+    }
+  })
+})
+
+test('cognee L2: 拒连 → unreachable；慢响应 abort → timeout', async () => {
+  const port = await getClosedPort()
+  const r1 = await createCogneeAdapter(baseOpts({ baseUrl: `http://127.0.0.1:${port}` })).probeMedium()
+  assert.equal(r1.code, 'unreachable')
+  assert.equal(r1.layer, 'L2')
+
+  const srv = await startMockServer(async (req, res, h) => {
+    await h.delay(2000)
+    res.end()
+  })
+  try {
+    const r2 = await createCogneeAdapter(baseOpts({ baseUrl: srv.url, mediumTimeoutMs: 120 })).probeMedium()
+    assert.equal(r2.code, 'timeout')
+  } finally {
+    await srv.close()
+  }
+})
+
+/* ================= readCogneeConnection ================= */
+
+test('readCogneeConnection: settingsFile 坏 JSON → 回默认值，不抛出', async () => {
+  await withTmpFiles(async ({ settingsFile, credentialFile }) => {
+    await writeFile(settingsFile, '{ half-written...')
+    const conn = await readCogneeConnection(baseOpts({ settingsFile, credentialFile }))
+    assert.equal(conn.baseUrl, 'http://localhost:8000')
+    assert.equal(conn.datasetName, 'dsh')
+    assert.equal(conn.apiKey, '')
+  })
+})
+
+test('readCogneeConnection: apiKey 优先级 opts.apiKey > env > 凭据文件', async () => {
+  await withTmpFiles(async ({ settingsFile, credentialFile }) => {
+    await writeFile(settingsFile, JSON.stringify({ baseUrl: 'http://127.0.0.1:9000', datasetName: 'ds-x' }))
+    await writeFile(credentialFile, 'file-key')
+    const opts = baseOpts({ settingsFile, credentialFile })
+
+    process.env[ENV_NAME] = 'env-key'
+    const fromEnv = await readCogneeConnection(opts)
+    assert.equal(fromEnv.apiKey, 'env-key')
+    assert.equal(fromEnv.baseUrl, 'http://127.0.0.1:9000')
+    assert.equal(fromEnv.datasetName, 'ds-x')
+
+    const fromOpts = await readCogneeConnection({ ...opts, apiKey: 'opts-key' })
+    assert.equal(fromOpts.apiKey, 'opts-key')
+
+    delete process.env[ENV_NAME]
+    const fromFile = await readCogneeConnection(opts)
+    assert.equal(fromFile.apiKey, 'file-key')
+  })
+})
+
+/* ================= tdai 探针 ================= */
+
+function tdaiOpts(baseUrl, extra = {}) {
+  return { baseUrl, serviceId: 'svc-a', conversationId: 'conv-9', ...extra }
+}
+
+test('tdai: 信封 code===0 → ok，头与 body 照判定表', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, message: 'ok', data: {} }))
+  try {
+    const adapter = createTdaiAdapter(tdaiOpts(srv.url))
+    const r = await adapter.probeLight()
+    assert.equal(r.code, 'ok')
+    assert.equal(r.ok, true)
+    assert.equal(r.layer, 'L1')
+    const req0 = srv.requests[0]
+    assert.equal(req0.method, 'POST')
+    assert.equal(req0.url, '/memory-bridge/v3/atomic/search')
+    assert.equal(req0.headers['x-tdai-service-id'], 'svc-a')
+    assert.equal(req0.headers['x-conversation-id'], 'conv-9')
+    assert.deepEqual(JSON.parse(req0.body), { query: 'cognee', limit: 1 })
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai: code!==0 → server(detail=message)', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 5, message: 'bridge busy' }))
+  try {
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeLight()
+    assert.equal(r.code, 'server')
+    assert.equal(r.ok, false)
+    assert.ok(r.detail.includes('bridge busy'))
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai: 拒连 → unreachable', async () => {
+  const port = await getClosedPort()
+  const r = await createTdaiAdapter(tdaiOpts(`http://127.0.0.1:${port}`)).probeLight()
+  assert.equal(r.code, 'unreachable')
+  assert.equal(r.layer, 'L1')
+})
+
+test('tdai: 慢响应 abort → timeout（light/medium 各自超时受控）', async () => {
+  const srv = await startMockServer(async (req, res, h) => {
+    await h.delay(2000)
+    res.end()
+  })
+  try {
+    const light = await createTdaiAdapter(tdaiOpts(srv.url, { lightTimeoutMs: 120 })).probeLight()
+    assert.equal(light.code, 'timeout')
+    assert.ok(light.latencyMs < 2000)
+
+    const medium = await createTdaiAdapter(tdaiOpts(srv.url, { mediumTimeoutMs: 150 })).probeMedium()
+    assert.equal(medium.code, 'timeout')
+    assert.equal(medium.layer, 'L2')
+  } finally {
+    await srv.close()
+  }
+})
+
+/* ================= 其它健壮性 ================= */
+
+test('探针整体不抛出：HTTP 200 但坏 JSON → server 分类', async () => {
+  const srv = await startMockServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{broken')
+  })
+  try {
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeLight()
+    assert.equal(r.code, 'server')
+    assert.equal(r.ok, false)
+  } finally {
+    await srv.close()
+  }
+})
