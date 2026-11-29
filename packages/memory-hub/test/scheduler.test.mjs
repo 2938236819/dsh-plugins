@@ -110,6 +110,72 @@ function setup({ tier = 'standard', enabled = true, providers = ['cognee'] } = {
   return { scheduler, state, timers, probeCounts, outcomes, transitions, adapter }
 }
 
+/* ================= 评审修复：stop 后在途回调不得写 state / 不得重注册定时器 ================= */
+
+function deferred() {
+  let resolve
+  const promise = new Promise((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+/** 给 state.markProbe 装计数 spy。 */
+function spyMarkProbe(state) {
+  const real = state.markProbe.bind(state)
+  let calls = 0
+  state.markProbe = (...args) => {
+    calls += 1
+    return real(...args)
+  }
+  return { get calls() { return calls } }
+}
+
+/** 微任务/宏任务排空，让在途探针结算落地。 */
+async function drain() {
+  await new Promise((r) => setImmediate(r))
+  await new Promise((r) => setImmediate(r))
+}
+
+test('fix: interval 探针在途时 stop() → 失败结算后不得注册复测、不得 markProbe', async () => {
+  const env = setup({ tier: 'standard' })
+  const mark = spyMarkProbe(env.state)
+  env.scheduler.start()
+
+  const gate = deferred()
+  env.outcomes.light = () => gate.promise // 探针挂起
+  const lightInterval = env.timers
+    .pendingIntervals()
+    .find((t) => t.ms === TIER_INTERVALS_MIN.standard.light * 60_000)
+  await env.timers.fire(lightInterval) // probeTier 在途（挂起中）
+
+  env.scheduler.stop()
+  gate.resolve(result(false, 'server', 'L1', 'after stop'))
+  await drain()
+
+  assert.equal(env.timers.pendingTimeouts().length, 0, 'stop 后失败结算不得注册新复测 setTimeout')
+  assert.equal(mark.calls, 0, 'stop 后失败结算不得调用 state.markProbe')
+})
+
+test('fix: 在途复测落地于 stop 之后 → markProbe 未被调用、无新定时器', async () => {
+  const env = setup({ tier: 'standard' })
+  const mark = spyMarkProbe(env.state)
+  env.scheduler.start()
+
+  env.outcomes.light = () => result(false, 'unreachable', 'L1', 'down')
+  await env.scheduler.probeNow('cognee', { tier: 'light' })
+  const timeouts = env.timers.pendingTimeouts()
+  assert.equal(timeouts.length, 1)
+
+  const gate = deferred()
+  env.outcomes.light = () => gate.promise // 复测将挂起
+  env.scheduler.stop()
+  await timeouts[0].fn() // 幽灵复测定时器被手动触发（stop 已清登记，但回调闭包仍在）
+  gate.resolve(result(true, 'ok', 'L1')) // 复测成功落地于 stop 之后
+  await drain()
+
+  assert.equal(mark.calls, 0, 'stop 后复测落地不得调用 state.markProbe')
+  assert.equal(env.timers.pending().length, 0, '不得有新定时器残留')
+})
+
 /* ================= 场景 1：频率档 interval ================= */
 
 test('TIER_INTERVALS_MIN 档位数值与 brief 一致', () => {

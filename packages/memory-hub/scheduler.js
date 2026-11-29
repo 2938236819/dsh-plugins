@@ -85,6 +85,11 @@ export function createScheduler({
 
   /* ---- 运行时状态 ---- */
   let started = false
+  /**
+   * 代际 token：每次 stop() 递增。stop 之前注册的复测回调落地时若代际不符，
+   * 丢弃结论（不写 state、不注册新定时器），防止幽灵复测污染重建后的新状态。
+   */
+  let generation = 0
   /** @type {object[]} 已注册的 interval 句柄 */
   let intervals = []
   /**
@@ -125,23 +130,29 @@ export function createScheduler({
 
   /**
    * 失败 ⇒ 注册复测；复测落地 ⇒ confirm。同 key 防抖。
+   * 注册时检查 started，回调捕获注册时代际——stop 后落地即丢弃。
    */
-  function scheduleRecheck(providerId, layerId, failure, failedAt, recheckTier) {
+  function scheduleRecheck(providerId, layerId, failure, failedAt, recheckTier, probeGen) {
+    if (probeGen !== generation) return // 该失败来自上一代（stop 前）的在途探针：不得注册复测
     const key = `${providerId}:${layerId}`
     const existing = pendingRechecks.get(key)
     if (existing && (existing.timer || existing.inFlight)) return // 防抖：不叠加
+    const gen = generation // 注册时代际快照
     const entry = { timer: null, inFlight: false, at: failedAt, tier: recheckTier }
     pendingRechecks.set(key, entry)
     entry.timer = t.setTimeout(async () => {
       entry.timer = null
+      if (gen !== generation) return // stop 后落地：幽灵复测，直接丢弃
       entry.inFlight = true
       try {
         const adapter = adapterMap.get(providerId)
         if (!adapter) return
         const rechecked = await runProbe(adapter, layerId, entry.tier)
+        if (gen !== generation) return // 复测在途期间发生 stop：结论作废
         confirm(providerId, rechecked, entry.at)
       } catch {
         // 复测异常视为失败结论，绝不抛出污染定时器链
+        if (gen !== generation) return
         confirm(providerId, { ...failure }, entry.at)
       } finally {
         entry.inFlight = false
@@ -159,6 +170,7 @@ export function createScheduler({
     if (!adapter) return
     const layers = tier === 'deep' ? ['L1', 'L2'] : tier === 'light' ? ['L1'] : tier === 'medium' ? ['L2'] : []
     const at = now()
+    const gen = generation // 本次探针运行的代际快照（手动 probeNow 在 stop 后调用仍有效）
     for (const layerId of layers) {
       let probed
       try {
@@ -169,7 +181,7 @@ export function createScheduler({
       if (probed.ok) {
         confirm(providerId, probed, at)
       } else {
-        scheduleRecheck(providerId, layerId, probed, at, tier)
+        scheduleRecheck(providerId, layerId, probed, at, tier, gen)
       }
     }
   }
@@ -205,9 +217,10 @@ export function createScheduler({
     }
   }
 
-  /** 清全部未决定时器（interval + 在途复测 timeout）。可重复调用。 */
+  /** 清全部未决定时器（interval + 在途复测 timeout）。可重复调用；递增代际使在途回调结论作废。 */
   function stop() {
     started = false
+    generation += 1
     for (const handle of intervals) t.clearInterval(handle)
     intervals = []
     for (const entry of pendingRechecks.values()) {
