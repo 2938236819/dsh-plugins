@@ -7,7 +7,7 @@
   "aggregateDown": "失联",
   "offline": "离线",
   "providerCognee": "Cognee 记忆库",
-  "providerTdai": "T-D.A.I 记忆",
+  "providerTdai": "TencentDB Agent Memory",
   "statusHealthy": "正常",
   "statusDegraded": "部分异常",
   "statusDown": "失联",

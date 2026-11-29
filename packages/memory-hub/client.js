@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
         aggregateDown: '失联',
         offline: '离线',
         providerCognee: 'Cognee 记忆库',
-        providerTdai: 'T-D.A.I 记忆',
+        providerTdai: 'TencentDB Agent Memory',
         statusHealthy: '正常',
         statusDegraded: '部分异常',
         statusDown: '失联',
@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
         aggregateDown: 'Down',
         offline: 'Offline',
         providerCognee: 'Cognee memory',
-        providerTdai: 'T-D.A.I memory',
+        providerTdai: 'TencentDB Agent Memory',
         statusHealthy: 'Healthy',
         statusDegraded: 'Degraded',
         statusDown: 'Down',
@@ -466,6 +466,62 @@ window.__ModuleLoader__.load({
       }, h('span', { className: 'mhy-switch-knob' }))
     }
 
+    /**
+     * 组件式下拉（弃用原生 select）：触发按钮 + 绝对定位 popover 列表。
+     * 关闭路径：点击外部（document mousedown 委托，ref 判定）/ Escape / 选中后自动关。
+     * 键盘：Enter/Space 展开，Esc 关闭，列表内 ↑↓ 移动 + Enter 选中。
+     * 浮层右对齐触发按钮（右对齐展开，右侧卡片并排时不向右溢出屏幕）。
+     */
+    function TierSelect({ value, options, onChange, ariaLabel }) {
+      const [open, setOpen] = useState(false)
+      const wrapRef = useRef(null)
+      const current = options.find((o) => o.value === value) ?? options[0]
+
+      // 点击外部关闭：mousedown 捕获在 document 上，目标不在浮层容器内即收起
+      useEffect(() => {
+        if (!open) return
+        const onDown = (e) => {
+          if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+        }
+        document.addEventListener('mousedown', onDown, true)
+        return () => document.removeEventListener('mousedown', onDown, true)
+      }, [open])
+
+      const onKeyDown = (e) => {
+        if (e.key === 'Escape') { setOpen(false); return }
+        if (!open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(true); return }
+        if (!open) return
+        const idx = options.findIndex((o) => o.value === value)
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          const next = e.key === 'ArrowDown'
+            ? Math.min(options.length - 1, Math.max(0, idx) + 1)
+            : Math.max(0, (idx < 0 ? options.length : idx) - 1)
+          onChange(options[next].value)
+        } else if (e.key === 'Enter') {
+          e.preventDefault()
+          setOpen(false) // Enter 已在展开态即视为确认当前项并收起
+        }
+      }
+
+      return h('div', { className: 'mhy-select-wrap', ref: wrapRef, onKeyDown },
+        h('button', {
+          type: 'button', className: 'mhy-select-btn', 'aria-haspopup': 'listbox',
+          'aria-expanded': String(open), 'aria-label': ariaLabel,
+          onClick: () => setOpen((o) => !o),
+        },
+          h('span', { className: 'mhy-select-value' }, current?.label ?? ''),
+          h('span', { className: 'mhy-select-arrow', 'aria-hidden': true }, open ? '▲' : '▼')),
+        open && h('div', { className: 'mhy-select-pop', role: 'listbox' },
+          options.map((o) => h('button', {
+            key: o.value, type: 'button', role: 'option', 'aria-selected': String(o.value === value),
+            className: 'mhy-select-item' + (o.value === value ? ' mhy-select-item-active' : ''),
+            onClick: () => { onChange(o.value); setOpen(false) },
+          },
+            h('span', { className: 'mhy-select-item-mark' }, o.value === value ? '✓' : ''),
+            h('span', { className: 'mhy-select-item-label' }, o.label)))))
+    }
+
     /* ================= 侧栏图标 ================= */
 
     /**
@@ -588,7 +644,12 @@ window.__ModuleLoader__.load({
       const layers = info?.layers ?? {}
       const enabled = cfg?.enabled !== false
       const tier = typeof cfg?.tier === 'string' ? cfg.tier : 'standard'
-      const tiers = ['off', 'eco', 'standard', 'frequent']
+      const tierOptions = [
+        { value: 'off', label: t('tierOff') },
+        { value: 'eco', label: t('tierEco') },
+        { value: 'standard', label: t('tierStandard') },
+        { value: 'frequent', label: t('tierFrequent') },
+      ]
 
       // tdai 可编辑字段草稿：配置加载后回填；失焦保存。
       const [draft, setDraft] = useState(null)
@@ -625,7 +686,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mhy-card' + (enabled ? '' : ' mhy-card-off') },
         h('div', { className: 'mhy-card-head' },
           h('span', { className: 'mhy-dot ' + dotClass(status, offline) }),
-          h('span', { className: 'mhy-card-title' }, t(id === 'cognee' ? 'providerCognee' : 'providerTdai')),
+          h('span', { className: 'mhy-card-title' }, t(id === 'cognee' ? 'providerCognee' : 'providerTdai'),
+            id === 'tdai' ? h('span', { className: 'mhy-card-sub' }, 'tdai') : null),
           h('span', { className: 'mhy-card-status-text' },
             offline ? t('offline')
               : status === 'healthy' ? t('statusHealthy')
@@ -648,11 +710,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mhy-card-config' },
           h('label', { className: 'mhy-field' },
             h('span', { className: 'mhy-field-label' }, t('tier')),
-            h('select', {
-              className: 'mhy-select', value: tier,
-              onChange: (e) => setTier(e.target.value),
-            }, tiers.map((v) => h('option', { key: v, value: v },
-              t(v === 'off' ? 'tierOff' : v === 'eco' ? 'tierEco' : v === 'standard' ? 'tierStandard' : 'tierFrequent'))))),
+            h(TierSelect, { value: tier, options: tierOptions, onChange: setTier, ariaLabel: t('tier') })),
           id === 'tdai'
             ? h(React.Fragment, null,
                 h('label', { className: 'mhy-field' },
@@ -708,6 +766,7 @@ window.__ModuleLoader__.load({
 .mhy-card-off{opacity:.55}
 .mhy-card-head{display:flex;align-items:center;gap:8px}
 .mhy-card-title{font-weight:600;font-size:14px;flex:1;min-width:0}
+.mhy-card-sub{margin-left:6px;font-weight:400;font-size:10px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-family:monospace}
 .mhy-card-status-text{font-size:12px;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
 .mhy-card-flash{font-size:11px;color:var(--mhy-ok-l1, var(--dsw-alias-state-success-primary, #1a7f37))}
 .mhy-card-error{font-size:12px;color:var(--mhy-err-l1, var(--dsw-alias-state-error-primary, #cf222e));word-break:break-all;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -724,9 +783,20 @@ window.__ModuleLoader__.load({
 .mhy-card-config{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
 .mhy-field{display:flex;flex-direction:column;gap:4px;font-size:12px}
 .mhy-field-label{color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
-.mhy-input,.mhy-select{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;width:100%;box-sizing:border-box}
+.mhy-input,.mhy-select-btn{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;width:100%;box-sizing:border-box}
 .mhy-input:disabled{opacity:.6;cursor:not-allowed}
-.mhy-select{cursor:pointer}
+/* 组件式下拉（TierSelect）：按钮与输入框同款视觉 + popover 列表 */
+.mhy-select-wrap{position:relative}
+.mhy-select-btn{display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left}
+.mhy-select-btn:hover{border-color:var(--mhy-brand-l1, var(--dsw-alias-brand-primary, #0969da))}
+.mhy-select-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mhy-select-arrow{flex:none;font-size:9px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
+.mhy-select-pop{position:absolute;top:calc(100% + 4px);right:0;min-width:180px;max-width:min(240px, 90vw);background:var(--dsw-alias-bg-overlay, #ffffff);border:1px solid var(--mhy-line-ovl, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;display:flex;flex-direction:column;gap:1px;z-index:1200;color:var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328))}
+.mhy-select-item{display:flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328));font:inherit;font-size:12px;padding:7px 8px;border-radius:6px;cursor:pointer;text-align:left;white-space:nowrap}
+.mhy-select-item:hover{background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12))}
+.mhy-select-item-active{color:var(--mhy-brand-ovl, var(--dsw-alias-brand-primary, #0969da));font-weight:600}
+.mhy-select-item-mark{flex:none;width:14px;text-align:center}
+.mhy-select-item-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .mhy-switch{width:32px;height:18px;border-radius:9px;border:1px solid var(--mhy-line2-l2, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12));position:relative;cursor:pointer;padding:0;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);flex:none}
 .mhy-switch-knob{position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--mhy-fg2-l2, var(--dsw-alias-label-secondary, #57606a));box-shadow:0 1px 2px rgba(0,0,0,.35);transition:left .15s,background .15s}
 .mhy-switch-on{background:var(--dsw-alias-brand-primary, #0969da);border-color:var(--dsw-alias-brand-primary, #0969da)}

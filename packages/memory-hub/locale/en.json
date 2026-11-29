@@ -7,7 +7,7 @@
   "aggregateDown": "Down",
   "offline": "Offline",
   "providerCognee": "Cognee memory",
-  "providerTdai": "T-D.A.I memory",
+  "providerTdai": "TencentDB Agent Memory",
   "statusHealthy": "Healthy",
   "statusDegraded": "Degraded",
   "statusDown": "Down",
