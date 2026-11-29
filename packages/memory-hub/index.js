@@ -36,6 +36,7 @@ import {
   DEFAULT_EVENTS_FILE,
 } from './state.js'
 import { createScheduler, TIER_INTERVALS_MIN } from './scheduler.js'
+import { createL3Tracker } from './l3.js'
 
 export const name = 'memory-hub'
 export const inject = ['tools', 'webServer']
@@ -182,6 +183,9 @@ export function apply(ctx, config = {}, options = {}) {
       async probeMedium() {
         return createCogneeAdapter(await readConnection()).probeMedium()
       },
+      async verifyLastWrite(fingerprint) {
+        return createCogneeAdapter(await readConnection()).verifyLastWrite(fingerprint)
+      },
     }
   }
 
@@ -204,6 +208,7 @@ export function apply(ctx, config = {}, options = {}) {
       id: 'tdai',
       probeLight: () => target.probeLight(),
       probeMedium: () => target.probeMedium(),
+      verifyLastWrite: (fingerprint) => target.verifyLastWrite(fingerprint),
       retarget,
     }
   }
@@ -248,6 +253,18 @@ export function apply(ctx, config = {}, options = {}) {
   // cordis 语义：effect(fn) 立即执行 fn，其返回值（函数）才是卸载时的清理回调。
   ctx.effect(() => () => ensureScheduler().stop())
 
+  /* ---- L3 回读引擎：turn/end 指纹 → 延迟校验（dispose 挂 effect） ---- */
+
+  const makeL3Tracker =
+    typeof options?.l3Factory === 'function' ? options.l3Factory : (deps) => createL3Tracker(deps)
+  const l3Tracker = makeL3Tracker({
+    state,
+    adapters,
+    // enabledProviders 读 hubConfig 活引用：面板禁用 provider 后新轮次即不再回读。
+    enabledProviders: enabledProviderIds,
+  })
+  ctx.effect(() => () => l3Tracker.dispose())
+
   /* ---- 探针 / 启用集合 ---- */
 
   function enabledProviderIds() {
@@ -260,13 +277,64 @@ export function apply(ctx, config = {}, options = {}) {
     return ensureScheduler().probeNow(providerId, opts)
   }
 
-  /* ---- 钩子：turn/start ⇒ 会话首轮深检（节流在调度器内），任何异常不得抛出/阻塞 ---- */
+  /* ---- 钩子：turn/start ⇒ 会话首轮深检；user 消息累积 + turn/end ⇒ L3 回读 ---- */
+
+  /** per-session 本轮 user 消息累积（WeakMap：会话对象 → string[]；不跨包 import）。 */
+  const turnBuffers = new WeakMap()
+
+  /** 本地 extractText：从 DSH 消息对象尽量稳定取文本（与 cognee-memory 同款，不引包）。 */
+  function extractText(message) {
+    if (!message) return ''
+    const content = message.content ?? message.message?.content ?? message.data?.content
+    if (typeof content === 'string') return content
+    if (Array.isArray(content)) {
+      return content
+        .map((part) => (typeof part === 'string' ? part : part?.text ?? part?.content ?? ''))
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (typeof message.text === 'string') return message.text
+    if (typeof message.data?.text === 'string') return message.data.text
+    return ''
+  }
+
+  /** 本轮 user 消息累积 + turn/end 触发 L3 回读。整体 try/catch，绝不抛出。 */
+  function accumulateAndMaybeRecord(session, event) {
+    const type = event?.type
+    if (!session || typeof session !== 'object') return
+    if (type === 'turn/start') {
+      turnBuffers.set(session, [])
+      return
+    }
+    if (type === 'user/message') {
+      const payload = event.data?.message ?? event.data
+      if (payload?.source?.kind && payload.source.kind !== 'user') return
+      const text = extractText(payload).trim()
+      if (!text) return
+      const buffer = turnBuffers.get(session)
+      if (Array.isArray(buffer)) buffer.push(text)
+      return
+    }
+    if (type !== 'turn/end') return
+    const buffer = turnBuffers.get(session)
+    turnBuffers.set(session, [])
+    if (event.data?.reason?.kind !== 'completed') return
+    const text = Array.isArray(buffer) ? buffer.join('\n').trim() : ''
+    if (!text) return
+    try {
+      l3Tracker.recordTurn(text)
+    } catch {
+      // L3 任何异常不得抛入主链路
+    }
+  }
 
   ctx.on('session/event', (session, event) => {
     try {
-      // 任意事件类型都刷新活跃会话 id（tdai L2 探针身份来源），容错包裹已有。
+      // 任意事件类型都刷新活跃会话 id（tdai L2/L3 探针身份来源），容错包裹已有。
       const sessionId = session?.id ?? session?.sessionId
       if (sessionId) activeSessionId = String(sessionId)
+
+      accumulateAndMaybeRecord(session, event)
 
       if (event?.type !== 'turn/start') return
       void (async () => {

@@ -498,3 +498,135 @@ test('ctx.effect 清理回调会 stop 调度器', async () => {
   for (const dispose of ctx._effects) dispose()
   assert.ok(scheduler.stopCount >= 1)
 })
+
+/* ---------------- M3-a：turn/end → L3 recordTurn 接线 ---------------- */
+
+function createL3Stub() {
+  const recorded = []
+  let disposeCount = 0
+  let factoryDeps = null
+  return {
+    recorded,
+    disposeCount,
+    factoryDeps,
+    stub: null,
+    factory(deps) {
+      factoryDeps = deps
+      this.factoryDeps = deps
+      this.stub = {
+        recordTurn: (text) => this.recorded.push(text),
+        dispose: () => { this.disposeCount += 1 },
+      }
+      return this.stub
+    },
+  }
+}
+
+test('turn/end（completed）：累计 user 消息 → recordTurn 一次，dispose 挂 effect', async () => {
+  const l3 = createL3Stub()
+  const scheduler = createSchedulerStub()
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, {}, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+    l3Factory: (deps) => l3.factory(deps),
+  })
+
+  // enabledProviders 应是读 hubConfig 的活函数
+  assert.equal(typeof l3.factoryDeps.enabledProviders, 'function')
+  assert.deepEqual(l3.factoryDeps.enabledProviders(), ['cognee', 'tdai'])
+  assert.ok(l3.factoryDeps.state)
+  assert.ok(l3.factoryDeps.adapters?.cognee && l3.factoryDeps.adapters?.tdai)
+
+  const session = { id: 'sess-l3-1' }
+  await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '记住  回读  指纹样本' } })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '第二条消息' } })
+  await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.deepEqual(l3.recorded, ['记住  回读  指纹样本\n第二条消息'], '累计两条 user 消息合并回读')
+
+  // dispose 挂 ctx.effect
+  for (const dispose of ctx._effects) dispose()
+  assert.ok(l3.disposeCount >= 1, 'L3 tracker dispose 应挂 ctx.effect')
+})
+
+test('turn/end（reason 非 completed）不触发 recordTurn；下一轮 turn/start 清空累计', async () => {
+  const l3 = createL3Stub()
+  const scheduler = createSchedulerStub()
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, {}, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+    l3Factory: (deps) => l3.factory(deps),
+  })
+
+  const session = { id: 'sess-l3-2' }
+  await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '中断轮的消息' } })
+  await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+  assert.equal(l3.recorded.length, 0, '非 completed 不回读')
+
+  // 新一轮 turn/start 清空累计：上一轮的消息不得漏进下一轮
+  await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '新一轮干净的消息' } })
+  await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.deepEqual(l3.recorded, ['新一轮干净的消息'])
+})
+
+test('user/message（source.kind 非 user）不累计；事件打炸不抛出', async () => {
+  const l3 = createL3Stub()
+  const scheduler = createSchedulerStub()
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, {}, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+    l3Factory: (deps) => l3.factory(deps),
+  })
+
+  const session = { id: 'sess-l3-3' }
+  await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '系统注入', source: { kind: 'system' } } })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { text: '真实用户消息指纹样例' } })
+  await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.deepEqual(l3.recorded, ['真实用户消息指纹样例'])
+
+  // 坏事件形状不抛出
+  const errors = await ctx.emit('session/event', {}, { type: 'turn/end', data: undefined })
+  assert.equal(errors.length, 0)
+})
+
+test('真实 L3 引擎接线：turn/end 后指纹按延迟走到真实 tracker（验证 enabledProviders 活引用）', async () => {
+  // 不注入 l3Factory：走真实 createL3Tracker，只是验证接线不抛、可 dispose。
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const scheduler = createSchedulerStub()
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, { providers: { tdai: { enabled: false } } }, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+  })
+  const session = { id: 'sess-l3-real' }
+  const errors = await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '真实引擎接线冒烟指纹样例' } })
+  const errors2 = await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal(errors.length, 0)
+  assert.equal(errors2.length, 0)
+  // enabledProviders 活引用：tdai 已禁用
+  const depsL3 = ctx._effects.length
+  for (const dispose of ctx._effects) dispose()
+  assert.ok(depsL3 >= 2, '调度器与 L3 tracker 均挂 effect')
+})

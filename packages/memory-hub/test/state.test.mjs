@@ -587,3 +587,122 @@ test('no-session 恢复：同层成功 ⇒ healthy，且发 degraded → healthy
     await state.saveState() // 等挂起的异步写盘完成，避免 finally 里 rmdir 撞非空目录
   })
 })
+
+/* ================= markL3（M3-a L3 回读状态规则） ================= */
+
+function l3Ok(extra = {}) {
+  return { ok: true, code: 'confirmed', layer: 'L3', detail: '命中片段', latencyMs: 5, ...extra }
+}
+
+function l3Miss(extra = {}) {
+  return { ok: false, code: 'miss', layer: 'L3', detail: '检索成功但未命中指纹', latencyMs: 5, ...extra }
+}
+
+test('markL3 confirmed：L1/L2 ok ⇒ healthy，L3 层更新为 ok:true', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'))
+  state.markProbe('cognee', probeOk('L2'))
+  state.markL3('cognee', l3Ok())
+  const info = state.getStatus().providers.cognee
+  assert.equal(info.status, 'healthy')
+  assert.equal(info.layers.L3.ok, true)
+  assert.equal(info.layers.L3.code, 'confirmed')
+  assert.ok(info.layers.L3.at > 0)
+  assert.equal(info.lastError, null)
+})
+
+test('markL3：cognee 连续 miss≥2 ⇒ down（lastError 注明 L3 连续未检索到）', () => {
+  const state = createHealthState()
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded', '单次 miss ⇒ degraded')
+  state.markL3('cognee', l3Miss())
+  const info = state.getStatus().providers.cognee
+  assert.equal(info.status, 'down')
+  assert.match(info.lastError, /L3 连续未检索到/)
+})
+
+test('markL3：confirmed / no-session 清零 streak（miss → confirmed → miss 只 degraded）', () => {
+  const state = createHealthState()
+  state.markL3('cognee', l3Miss())
+  state.markL3('cognee', l3Ok())
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded', 'streak 已清零，不得 down')
+
+  // no-session 同样不计 streak、不改状态、层显示 '—'
+  const s2 = createHealthState()
+  s2.markL3('cognee', l3Miss())
+  s2.markL3('cognee', { ok: false, code: 'no-session', layer: 'L3', detail: '暂无会话身份' })
+  const info2 = s2.getStatus().providers.cognee
+  assert.equal(info2.layers.L3.ok, '—', 'no-session 层显示 —')
+  assert.equal(info2.status, 'degraded', 'no-session 不改变状态')
+  s2.markL3('cognee', l3Miss())
+  assert.equal(s2.getStatus().providers.cognee.status, 'degraded', 'no-session 未把 streak 推到 2')
+})
+
+test('markL3：tdai 任何 miss ⇒ degraded；confirmed ⇒ healthy', () => {
+  const state = createHealthState()
+  state.markL3('tdai', l3Miss())
+  assert.equal(state.getStatus().providers.tdai.status, 'degraded', 'tdai 单次 miss 即 degraded')
+  state.markL3('tdai', l3Ok())
+  assert.equal(state.getStatus().providers.tdai.status, 'healthy')
+})
+
+test('markL3：degraded → confirmed 触发 degraded→healthy 迁移事件（recover）', () => {
+  const state = createHealthState()
+  const seen = collectTransitions(state)
+  state.markL3('tdai', l3Miss())
+  state.markL3('tdai', l3Ok())
+  const recover = seen.seen.filter((t) => t.to === 'healthy')
+  assert.equal(recover.length, 1, 'degraded → healthy 触发一次迁移')
+  assert.equal(recover[0].from, 'degraded')
+  seen.off()
+})
+
+test('markL3：L1/L2 down 时 L3 结果照常记录但不改变 down', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeFail('L1'))
+  state.markProbe('cognee', probeFail('L2'))
+  assert.equal(state.getStatus().providers.cognee.status, 'down')
+  state.markL3('cognee', l3Ok())
+  const info = state.getStatus().providers.cognee
+  assert.equal(info.status, 'down', 'L3 confirmed 不覆盖 L1/L2 的 down')
+  assert.equal(info.layers.L3.code, 'confirmed', '但 L3 结果照常记录')
+  state.markL3('cognee', l3Miss())
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'down')
+})
+
+test('markL3：down（L3 连续 miss）→ 后续 markProbe L1/L2 ok 以 L1/L2 结论覆盖回 healthy', () => {
+  const state = createHealthState()
+  state.markL3('cognee', l3Miss())
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'down')
+  state.markProbe('cognee', probeOk('L1'))
+  state.markProbe('cognee', probeOk('L2'))
+  assert.equal(state.getStatus().providers.cognee.status, 'healthy', 'markProbe 以 L1/L2 结论覆盖')
+})
+
+test('markL3：L1/L2 healthy 时单次 confirmed（healthy→healthy）不触发迁移事件', () => {
+  const state = createHealthState()
+  const seen = collectTransitions(state)
+  state.markL3('tdai', l3Ok())
+  assert.equal(seen.seen.length, 0, 'healthy→healthy 无迁移')
+  seen.off()
+})
+
+test('markL3：L3 结果进观测日志（event l3, layer L3），state.json 持久化 L3 层', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    state.markL3('tdai', l3Ok())
+    await state.saveState()
+    const events = await state.readEvents()
+    const l3Event = events.filter((e) => e.layer === 'L3').pop()
+    assert.ok(l3Event, 'L3 结果应有观测日志')
+    assert.equal(l3Event.event, 'l3')
+    assert.equal(l3Event.code, 'confirmed')
+
+    const restored = createHealthState({ stateFile, eventsFile })
+    const info = restored.getStatus().providers.tdai
+    assert.equal(info.layers.L3.code, 'confirmed', '重启后 L3 层可恢复')
+  })
+})

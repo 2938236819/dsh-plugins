@@ -147,8 +147,7 @@ function reviveProvider(id, raw, fallbackLayers) {
       detail: String(layer.detail ?? ''),
     }
   }
-  // M1：L3 固定显示 '—'，即使旧文件写了值也不采信
-  layers.L3 = { ...layers.L3, ok: UNKNOWN_OK }
+  // L3（M3-a）与其它层一样持久化（重启后回读结论可恢复）
   return {
     id,
     status: asStatus(source.status),
@@ -207,6 +206,8 @@ export function createHealthState(opts = {}) {
   let events = []
   /** @type {Set<(event: object) => void>} */
   const listeners = new Set()
+  /** L3 miss streak（内部计数，不持久化；confirmed / no-session 清零）。 */
+  const l3Streaks = new Map()
   /** 写盘串行化：state 与 events 各自一条链，避免并发写互相截断。 */
   let stateWriteChain = Promise.resolve()
   let eventsWriteChain = Promise.resolve()
@@ -454,6 +455,79 @@ export function createHealthState(opts = {}) {
   }
 
   /**
+   * M3-a：L3 回读结论。状态规则（在 L1/L2 判定之上，绝不覆盖 L1/L2 的 down）：
+   * - cognee：连续 miss≥2 ⇒ down（lastError 注明「L3 连续未检索到」）；单次 miss ⇒ degraded；
+   * - tdai：任何 miss ⇒ degraded；
+   * - confirmed ⇒（L1/L2 均 healthy 时）healthy，发 degraded→healthy 迁移事件；
+   * - no-session / unsupported（ok:'—'）：照常记录层，不计 streak、不改变状态。
+   * streak 内部计数，confirmed / no-session 清零；不持久化（重启后重新累计）。
+   */
+  function markL3(providerId, result = {}, at = Date.now()) {
+    const record = requireProvider(providerId)
+    const testedAt = Number.isFinite(at) ? at : Date.now()
+    const source = result && typeof result === 'object' ? result : {}
+    const code = source.code ?? null
+
+    // '—' 结果（no-session / unsupported）：记录层但不计 streak、不参与状态判定
+    if (code === 'no-session' || code === 'unsupported') {
+      record.layers.L3 = { ok: UNKNOWN_OK, code, at: testedAt, detail: String(source.detail ?? '') }
+      record.lastCheckAt = testedAt
+      l3Streaks.set(record.id, 0)
+      appendEvent({
+        providerId: record.id,
+        event: 'l3',
+        detail: probeDetailText(source),
+        at: testedAt,
+        layer: 'L3',
+        ok: UNKNOWN_OK,
+        code,
+        latencyMs: Number.isFinite(source.latencyMs) ? source.latencyMs : null,
+      })
+      queueStateWrite()
+      return describeProvider(record)
+    }
+
+    const ok = asOk(source.ok)
+    record.layers.L3 = { ok, code, at: testedAt, detail: String(source.detail ?? '') }
+    record.lastCheckAt = testedAt
+    if (ok === true) record.lastOkAt = testedAt
+
+    appendEvent({
+      providerId: record.id,
+      event: 'l3',
+      detail: probeDetailText(source),
+      at: testedAt,
+      layer: 'L3',
+      ok,
+      code,
+      latencyMs: Number.isFinite(source.latencyMs) ? source.latencyMs : null,
+    })
+
+    const l1l2Status = deriveStatus(record) // 只看 L1/L2
+    if (ok === true) {
+      l3Streaks.set(record.id, 0)
+      // confirmed ⇒（L1/L2 均 healthy 时）healthy；L1/L2 down 时不覆盖。
+      if (l1l2Status === 'healthy' && record.status !== 'healthy') {
+        record.lastError = null
+        setStatus(record, 'healthy', probeDetailText(source), testedAt)
+      }
+    } else if (l1l2Status !== 'down') {
+      const streak = (l3Streaks.get(record.id) ?? 0) + 1
+      l3Streaks.set(record.id, streak)
+      // cognee 连续 miss≥2 ⇒ down；tdai 任何 miss 都只 degraded（单次 miss 不判 down）。
+      if (record.id !== 'tdai' && streak >= 2) {
+        record.lastError = `L3 连续未检索到（${streak} 次）: ${probeErrorText(source)}`
+        setStatus(record, 'down', record.lastError, testedAt)
+      } else {
+        record.lastError = `L3 未检索到: ${probeErrorText(source)}`
+        setStatus(record, 'degraded', record.lastError, testedAt)
+      }
+    }
+    queueStateWrite()
+    return describeProvider(record)
+  }
+
+  /**
    * M2/M3 预留：置 degraded + 原因。M1 无自动触发点，下一次 markProbe 会以 L1/L2 结论覆盖。
    */
   function markDegraded(providerId, reason) {
@@ -504,6 +578,7 @@ export function createHealthState(opts = {}) {
 
   return {
     markProbe,
+    markL3,
     markDegraded,
     onTransition,
     getStatus,

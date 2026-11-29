@@ -17,8 +17,11 @@
  *   apiKey 顺序 opts.apiKey > env > 凭据文件。
  */
 import { readFile } from 'node:fs/promises'
+import { normalizeText } from './l3.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+
+// L3 共用归一化助手（collapse 空白 + 小写）与指纹引擎同源。
 
 /** 探针超时（毫秒）：轻 / 中。 */
 export const PROBE_TIMEOUTS = { light: 3000, medium: 10000 }
@@ -57,7 +60,7 @@ function classifyFailure(error) {
 /** 组装一个 ProbeResult。 */
 function probeResult(code, layer, detail, startedAt) {
   return {
-    ok: code === 'ok' || code === 'no-data',
+    ok: code === 'ok' || code === 'no-data' || code === 'confirmed',
     code,
     layer,
     detail: String(detail ?? ''),
@@ -207,7 +210,92 @@ export function createCogneeAdapter(opts = {}) {
     return probeResult('server', 'L2', detail || `search ${res.status}`, startedAt)
   }
 
-  return { id: 'cognee', probeLight, probeMedium }
+  /** L3 回读：单次 search 请求（query=指纹，topK=3）。 */
+  function verifySearchOnce(baseUrl, datasetName, apiKey, fingerprint) {
+    return fetchWithTimeout(
+      `${baseUrl}/api/v1/search`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify({
+          query: fingerprint,
+          searchType: 'CHUNKS',
+          datasets: [datasetName],
+          onlyContext: true,
+          topK: 3,
+        }),
+      },
+      mediumTimeoutMs,
+    )
+  }
+
+  /**
+   * L3：回读校验——真正写入的那条指纹能否被检索回来。
+   * 200 任一片段 normalize 后 includes(fingerprint) ⇒ confirmed；
+   * 200 无命中 / 404 NoDataError（空库查无此物）⇒ miss；
+   * 401 走既有重读凭据重试一次逻辑；超时/拒网按既有分类。
+   */
+  async function verifyLastWrite(fingerprint) {
+    const startedAt = Date.now()
+    const fp = normalizeText(fingerprint)
+    if (!fp) return probeResult('miss', 'L3', '空指纹，跳过校验', startedAt)
+    const conn = await getConnection()
+
+    let res
+    try {
+      res = await verifySearchOnce(conn.baseUrl, conn.datasetName, conn.apiKey, fp)
+    } catch (error) {
+      return probeResult(classifyFailure(error), 'L3', error?.message ?? String(error), startedAt)
+    }
+
+    if (res.status === 401) {
+      // 凭据轮换：与 probeMedium 同款——清缓存、重读凭据文件、重试恰好一次。
+      cachedConnection = null
+      const fresh = {
+        ...conn,
+        apiKey: await readTextFileSafe(opts.credentialFile || DEFAULT_COGNEE_CREDENTIAL_FILE),
+      }
+      try {
+        res = await verifySearchOnce(fresh.baseUrl, fresh.datasetName, fresh.apiKey, fp)
+        cachedConnection = fresh
+      } catch (error) {
+        return probeResult(classifyFailure(error), 'L3', error?.message ?? String(error), startedAt)
+      }
+    }
+
+    let bodyText = ''
+    try {
+      bodyText = await res.text()
+    } catch {
+      bodyText = ''
+    }
+    const detail = bodyText.slice(0, 300)
+
+    if (res.status === 401) return probeResult('auth', 'L3', detail || 'search 401', startedAt)
+    if (res.ok) {
+      let fragments = []
+      try {
+        const parsed = JSON.parse(bodyText)
+        if (Array.isArray(parsed)) fragments = parsed
+      } catch {
+        fragments = []
+      }
+      const hit = fragments.some((fragment) => {
+        const text = typeof fragment === 'string' ? fragment : fragment?.text ?? fragment?.content ?? ''
+        return normalizeText(text).includes(fp) || normalizeText(JSON.stringify(fragment ?? '')).includes(fp)
+      })
+      return hit
+        ? probeResult('confirmed', 'L3', `命中片段（返回 ${fragments.length} 条）`, startedAt)
+        : probeResult('miss', 'L3', '检索成功但未命中指纹', startedAt)
+    }
+    if (res.status === 404 && (detail.includes('NoDataError') || detail.includes('No searchable memory'))) {
+      // 空库查无此物：语义是「没搜到」不是服务故障。
+      return probeResult('miss', 'L3', detail.slice(0, 120), startedAt)
+    }
+    return probeResult('server', 'L3', detail || `search ${res.status}`, startedAt)
+  }
+
+  return { id: 'cognee', probeLight, probeMedium, verifyLastWrite }
 }
 
 /* ================= tdai 适配器 ================= */
@@ -301,9 +389,90 @@ export function createTdaiAdapter(opts = {}) {
     return probeResult('server', 'L2', envelope.message ?? `code=${envelope.code}`, startedAt)
   }
 
+  /**
+   * L3：回读校验——本轮写入的指纹能否从会话记忆检索回来。
+   * 无会话身份 ⇒ no-session 短路（不发请求，与 probeMedium 同款）；
+   * 信封 code===0：data.messages[] 防御提取（content 字段或整个元素 JSON 序列化后
+   * includes 指纹，保守双查）任一命中 ⇒ confirmed；成功检索但没搜到 ⇒ miss；
+   * code!==0：detail 含 'session not initialized' ⇒ no-session；其它是 proxy 侧错误 ⇒ server。
+   */
+  async function verifyLastWrite(fingerprint) {
+    const startedAt = Date.now()
+    const fp = normalizeText(fingerprint)
+    if (!fp) return probeResult('miss', 'L3', '空指纹，跳过校验', startedAt)
+
+    const conversationId = currentConversationId()
+    if (!conversationId) {
+      return probeResult(
+        'no-session',
+        'L3',
+        '暂无活跃会话身份，打开任一会话后自动恢复',
+        startedAt,
+      )
+    }
+
+    let res
+    try {
+      res = await fetchWithTimeout(
+        `${baseUrl}/memory-bridge/v3/conversation/search`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-tdai-service-id': serviceId,
+            'x-conversation-id': conversationId,
+          },
+          body: JSON.stringify({ query: fp, limit: 3 }),
+        },
+        mediumTimeoutMs,
+      )
+    } catch (error) {
+      return probeResult(classifyFailure(error), 'L3', error?.message ?? String(error), startedAt)
+    }
+
+    let envelope = null
+    try {
+      envelope = JSON.parse(await res.text())
+    } catch {
+      envelope = null
+    }
+    if (!envelope || typeof envelope.code !== 'number') {
+      return probeResult('server', 'L3', `http ${res.status}，信封无效`, startedAt)
+    }
+    if (envelope.code !== 0) {
+      const message = String(envelope.message ?? `code=${envelope.code}`)
+      if (message.includes('session not initialized')) {
+        return probeResult('no-session', 'L3', message, startedAt)
+      }
+      // proxy 侧错误（非匹配失败）归 server，不算 miss。
+      return probeResult('server', 'L3', message, startedAt)
+    }
+
+    // 防御提取 messages：data.messages 优先，data 本身是数组也可。
+    const data = envelope.data
+    const messages = Array.isArray(data?.messages)
+      ? data.messages
+      : Array.isArray(data)
+        ? data
+        : []
+    const hit = messages.some((message) => {
+      if (!message) return false
+      if (typeof message.content === 'string' && normalizeText(message.content).includes(fp)) return true
+      try {
+        return normalizeText(JSON.stringify(message)).includes(fp)
+      } catch {
+        return false
+      }
+    })
+    return hit
+      ? probeResult('confirmed', 'L3', `命中消息（返回 ${messages.length} 条）`, startedAt)
+      : probeResult('miss', 'L3', '检索成功但未命中指纹', startedAt)
+  }
+
   return {
     id: 'tdai',
     probeLight,
     probeMedium,
+    verifyLastWrite,
   }
 }
