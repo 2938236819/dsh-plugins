@@ -1,320 +1,491 @@
 /**
- * @wfm-cn/dsh-cognee-memory —— 客户端半部（往 **DSH 设置页** 里加一张「Cognee 记忆」卡片）。
+ * @wfm-cn/dsh-cognee-memory —— 客户端半部（DSH 设置页里的「Cognee 记忆」）。
  *
- * 格式与 DSH 内置客户端插件一致：`__ModuleLoader__` 懒 CJS，**不需要构建步骤**。
+ * 与 @wfm-cn/dsh-storage 的 client.js 保持同一形态：
+ *   - IIFE 包裹，`globalThis.__ModuleLoader__.load({ id, factory })` 注册
+ *   - factory 返回 exports，`apply` / `inject` 挂在 exports 上
+ *   - `settings.section` 通过 ctx.slots.inject + register 注册
  *
- * 数据全部走宿主半部已有的路由（`index.js` 里的 webServer）：
- *   GET  /cognee-memory/config   当前生效配置 + key 状态
- *   POST /cognee-memory/config   保存（写 ~/.dsh/cognee-memory.json，即时生效，无需重启）
+ * 视觉与 DSH 原生设置页一致：全部用 `--dsw-alias-*` 变量；下拉用与
+ * dsh-storage 相同的自绘 Select（原生 <select> 在深色主题下样式不可控）。
+ *
+ * 数据走宿主半部（index.js）的 webServer 路由：
+ *   GET  /cognee-memory/config
+ *   POST /cognee-memory/config
  */
-window.__ModuleLoader__.load({
-  id: 'cognee-memory',
-  factory: (require) => {
-    var module = { exports: {} }
-    var exports = module.exports
-    var React = require('react')
-    var h = React.createElement
+(() => {
+  "use strict";
 
-    var CONFIG_URL = '/cognee-memory/config'
+  // ── 设计令牌（全部取 DSH 原生变量）────────────────────────────────────────
+  const T = {
+    cardBg: "var(--dsw-alias-bg-layer-1)",
+    control: "var(--dsw-alias-bg-multi-select)",
+    border: "1px solid var(--dsw-alias-border-l2)",
+    hover: "var(--dsw-alias-interactive-bg-hover)",
+    label1: "var(--dsw-alias-label-primary)",
+    label2: "var(--dsw-alias-label-secondary)",
+    label3: "var(--dsw-alias-label-tertiary)",
+    accent: "var(--dsw-alias-state-business-primary)",
+    contrast: "var(--dsw-alias-label-contrast, #fff)",
+    ok: "var(--dsw-alias-state-ok, #34c759)",
+    error: "var(--dsw-alias-state-error-primary, #e5484d)",
+  };
 
-    var COLORS = {
-      text: 'rgba(237,236,234,0.92)',
-      sub: 'rgba(237,236,234,0.55)',
-      faint: 'rgba(237,236,234,0.35)',
-      border: 'rgba(237,236,234,0.14)',
-      bg: 'rgba(237,236,234,0.04)',
-      accent: '#8F74E0',
-      danger: '#E5484D',
-      ok: '#22C55E',
-    }
+  const CARD = {
+    background: T.cardBg,
+    border: T.border,
+    borderRadius: 12,
+    padding: "16px 18px",
+    boxSizing: "border-box",
+  };
+  const CARD_TITLE = {
+    fontSize: 12,
+    lineHeight: "16px",
+    color: T.label3,
+    margin: 0,
+    marginBottom: 10,
+  };
+  const ROW = {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    minHeight: 32,
+  };
+  const CONTROL = {
+    background: T.control,
+    border: T.border,
+    borderRadius: 8,
+    padding: "4px 10px",
+    fontSize: 13,
+    color: T.label1,
+    outline: "none",
+    boxSizing: "border-box",
+    fontFamily: "inherit",
+  };
+  const INPUT = { ...CONTROL, width: 200 };
+  const BUTTON = {
+    borderRadius: 8,
+    padding: "6px 14px",
+    fontSize: 13,
+    border: "none",
+    background: T.accent,
+    color: T.contrast,
+    cursor: "pointer",
+    fontFamily: "inherit",
+  };
+  const BUTTON_GHOST = {
+    borderRadius: 8,
+    padding: "6px 14px",
+    fontSize: 13,
+    background: "transparent",
+    border: T.border,
+    color: T.label1,
+    cursor: "pointer",
+    fontFamily: "inherit",
+  };
+  const DISABLED = { opacity: 0.5, cursor: "default" };
 
-    var S = {
-      wrap: { display: 'flex', flexDirection: 'column', gap: 18, color: COLORS.text, fontSize: 13 },
-      header: { display: 'flex', flexDirection: 'column', gap: 4 },
-      title: { fontSize: 15, fontWeight: 600 },
-      desc: { color: COLORS.sub, fontSize: 12, lineHeight: 1.6 },
-      card: { border: '1px solid ' + COLORS.border, borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 14, background: COLORS.bg },
-      row: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
-      rowStack: { display: 'flex', flexDirection: 'column', gap: 6 },
-      label: { fontSize: 13 },
-      hint: { fontSize: 11, color: COLORS.faint },
-      input: {
-        background: 'rgba(0,0,0,0.35)',
-        border: '1px solid ' + COLORS.border,
-        borderRadius: 8,
-        color: COLORS.text,
-        padding: '6px 10px',
-        fontSize: 12,
-        minWidth: 180,
-        outline: 'none',
-      },
-      select: {
-        background: 'rgba(0,0,0,0.35)',
-        border: '1px solid ' + COLORS.border,
-        borderRadius: 8,
-        color: COLORS.text,
-        padding: '6px 10px',
-        fontSize: 12,
-      },
-      toggleOn: { background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 999, padding: '5px 14px', fontSize: 12, cursor: 'pointer' },
-      toggleOff: { background: 'transparent', color: COLORS.sub, border: '1px solid ' + COLORS.border, borderRadius: 999, padding: '5px 14px', fontSize: 12, cursor: 'pointer' },
-      button: { background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer' },
-      buttonGhost: { background: 'transparent', color: COLORS.sub, border: '1px solid ' + COLORS.border, borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer' },
-      badge: { fontSize: 11, padding: '2px 8px', borderRadius: 999, border: '1px solid ' + COLORS.border, color: COLORS.sub },
-      mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11, color: COLORS.faint, wordBreak: 'break-all' },
-      error: { color: COLORS.danger, fontSize: 12 },
-      ok: { color: COLORS.ok, fontSize: 12 },
-    }
+  const SELECT_OPEN_EVENT = "dsh-cognee-select-open";
 
-    function readJson(url, init) {
-      return fetch(url, init || { cache: 'no-store' }).then(function (res) {
-        return res.json().then(function (data) {
-          if (!res.ok) throw new Error((data && (data.error || data.detail)) || 'HTTP ' + res.status)
-          return data
-        })
-      })
+  // ── 自绘 Select（与 dsh-storage 同款）──────────────────────────────────────
+  function createSelect(React) {
+    const h = React.createElement;
+
+    const trigger = {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      background: T.control,
+      border: T.border,
+      borderRadius: 8,
+      padding: "4px 10px",
+      fontSize: 13,
+      color: T.label1,
+      outline: "none",
+      minWidth: 0,
+      width: 220,
+      cursor: "pointer",
+      textAlign: "left",
+      fontFamily: "inherit",
+    };
+    const popover = {
+      position: "fixed",
+      background: T.cardBg,
+      border: T.border,
+      borderRadius: 12,
+      padding: 6,
+      boxShadow: "0 8px 24px rgba(0,0,0,.4)",
+      zIndex: 1000,
+      boxSizing: "border-box",
+    };
+    const optionStyle = (active) => ({
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      padding: "8px 12px",
+      borderRadius: 8,
+      fontSize: 13,
+      color: T.label1,
+      cursor: "pointer",
+      background: active ? T.hover : "transparent",
+      whiteSpace: "nowrap",
+    });
+
+    return function Select(props) {
+      const [open, setOpen] = React.useState(false);
+      const [active, setActive] = React.useState(0);
+      const [pos, setPos] = React.useState(null);
+      const btnRef = React.useRef(null);
+
+      const close = React.useCallback(() => setOpen(false), []);
+
+      React.useEffect(() => {
+        if (!open) return;
+        const onOther = () => setOpen(false);
+        const onDown = (event) => {
+          const el = btnRef.current;
+          if (el && event.target instanceof Node && el.contains(event.target)) return;
+          const target = event.target;
+          if (target && target.closest("[data-cognee-select-popover]")) return;
+          setOpen(false);
+        };
+        const onKey = (event) => {
+          if (event.key === "Escape") setOpen(false);
+        };
+        window.addEventListener(SELECT_OPEN_EVENT, onOther);
+        window.addEventListener("mousedown", onDown);
+        window.addEventListener("keydown", onKey);
+        return () => {
+          window.removeEventListener(SELECT_OPEN_EVENT, onOther);
+          window.removeEventListener("mousedown", onDown);
+          window.removeEventListener("keydown", onKey);
+        };
+      }, [open]);
+
+      function toggle() {
+        if (open) {
+          setOpen(false);
+          return;
+        }
+        const el = btnRef.current;
+        const rect =
+          el && typeof el.getBoundingClientRect === "function"
+            ? el.getBoundingClientRect()
+            : { left: 0, top: 0, bottom: 0, width: 220 };
+        setPos({ left: rect.left, top: rect.bottom + 4, width: rect.width });
+        setActive(Math.max(0, props.options.indexOf(props.value)));
+        window.dispatchEvent(new window.Event(SELECT_OPEN_EVENT));
+        setOpen(true);
+      }
+
+      function onTriggerKey(event) {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          toggle();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          if (!open) toggle();
+        }
+      }
+
+      function choose(value) {
+        props.onChange(value);
+        setOpen(false);
+      }
+
+      function onListKey(event) {
+        const total = props.options.length;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          setActive((prev) => (prev + delta + total) % total);
+        } else if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          const value = props.options[active];
+          if (value !== undefined) choose(value);
+        }
+      }
+
+      return h(
+        "div",
+        { style: { position: "relative", display: "inline-block" } },
+        h(
+          "button",
+          {
+            type: "button",
+            ref: btnRef,
+            style: trigger,
+            "data-testid": props.testId,
+            "aria-haspopup": "listbox",
+            "aria-expanded": open ? "true" : "false",
+            disabled: props.disabled === true,
+            onClick: toggle,
+            onKeyDown: onTriggerKey,
+          },
+          h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, props.value),
+          h("span", { "aria-hidden": "true", style: { color: T.label3 } }, "▾"),
+        ),
+        open
+          ? h(
+              "div",
+              {
+                role: "listbox",
+                "data-cognee-select-popover": "",
+                "data-testid": props.testId === undefined ? undefined : `${props.testId}-listbox`,
+                style: { ...popover, minWidth: pos === null ? 220 : pos.width, left: pos === null ? 0 : pos.left, top: pos === null ? 0 : pos.top },
+                onKeyDown: onListKey,
+              },
+              props.options.map((option, index) =>
+                h(
+                  "div",
+                  {
+                    key: option,
+                    role: "option",
+                    "aria-selected": option === props.value ? "true" : "false",
+                    "data-testid": props.testId === undefined ? undefined : `${props.testId}-option-${option}`,
+                    style: optionStyle(option === props.value || index === active),
+                    onMouseEnter: () => setActive(index),
+                    onClick: () => choose(option),
+                  },
+                  h("span", null, option),
+                  option === props.value
+                    ? h("span", { "aria-hidden": "true", style: { color: T.label1 } }, "✓")
+                    : null,
+                ),
+              ),
+            )
+          : null,
+      );
+    };
+  }
+
+  const CONFIG_URL = "/cognee-memory/config";
+
+  function createPanel(require) {
+    const React = require("react");
+    const h = React.createElement;
+    const Select = createSelect(React);
+
+    function request(url, init) {
+      return fetch(url, init || { cache: "no-store" }).then((res) =>
+        res.json().then((data) => {
+          if (!res.ok) throw new Error((data && (data.error || data.detail)) || "HTTP " + res.status);
+          return data;
+        }),
+      );
     }
 
     function Toggle(props) {
+      const style = props.on
+        ? { borderRadius: 999, padding: "3px 12px", fontSize: 12, border: "none", background: T.accent, color: T.contrast, cursor: "pointer", fontFamily: "inherit" }
+        : { borderRadius: 999, padding: "3px 12px", fontSize: 12, background: "transparent", border: T.border, color: T.label2, cursor: "pointer", fontFamily: "inherit" };
       return h(
-        'button',
-        {
-          type: 'button',
-          style: props.on ? S.toggleOn : S.toggleOff,
-          onClick: function () {
-            props.onChange(!props.on)
-          },
-        },
-        props.on ? '已开启' : '已关闭',
-      )
+        "button",
+        { type: "button", style, "data-testid": props.testId, onClick: () => props.onChange(!props.on) },
+        props.on ? "已开启" : "已关闭",
+      );
     }
 
-    function Row(props) {
+    function Field(props) {
       return h(
-        'div',
-        { style: S.row },
+        "div",
+        { style: ROW },
         h(
-          'div',
-          { style: S.rowStack },
-          h('span', { style: S.label }, props.label),
-          props.hint ? h('span', { style: S.hint }, props.hint) : null,
+          "div",
+          { style: { minWidth: 0, flex: 1 } },
+          h("div", { style: { fontSize: 13, color: T.label2 } }, props.label),
+          props.hint ? h("div", { style: { fontSize: 11, color: T.label3, marginTop: 2, lineHeight: "15px" } }, props.hint) : null,
         ),
         props.children,
-      )
+      );
     }
 
-    function SettingsPage() {
-      var dataState = React.useState(null)
-      var data = dataState[0]
-      var setData = dataState[1]
-
-      var formState = React.useState(null)
-      var form = formState[0]
-      var setForm = formState[1]
-
-      var busyState = React.useState(false)
-      var busy = busyState[0]
-      var setBusy = busyState[1]
-
-      var msgState = React.useState({ kind: '', text: '' })
-      var msg = msgState[0]
-      var setMsg = msgState[1]
+    return function Panel() {
+      const [data, setData] = React.useState(null);
+      const [form, setForm] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [msg, setMsg] = React.useState(null);
 
       function load() {
-        readJson(CONFIG_URL)
-          .then(function (payload) {
-            setData(payload)
-            setForm(payload.settings)
+        request(CONFIG_URL)
+          .then((payload) => {
+            setData(payload);
+            setForm(payload.settings);
+            setMsg(null);
           })
-          .catch(function (error) {
-            setMsg({ kind: 'error', text: '读取配置失败：' + String(error.message || error) })
-          })
+          .catch((error) => setMsg({ ok: false, text: "读取失败：" + String(error.message || error) }));
       }
 
-      React.useEffect(function () {
-        load()
-      }, [])
+      React.useEffect(() => {
+        load();
+      }, []);
 
       function patch(key, value) {
-        setForm(function (prev) {
-          var next = Object.assign({}, prev)
-          next[key] = value
-          return next
-        })
+        setForm((prev) => Object.assign({}, prev, { [key]: value }));
       }
 
       function save() {
-        setBusy(true)
-        setMsg({ kind: '', text: '' })
-        readJson(CONFIG_URL, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
+        setBusy(true);
+        setMsg(null);
+        request(CONFIG_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
           body: JSON.stringify(form),
         })
-          .then(function (payload) {
-            setData(payload)
-            setForm(payload.settings)
-            setMsg({ kind: 'ok', text: '已保存并即时生效（无需重启）' })
+          .then((payload) => {
+            setData(payload);
+            setForm(payload.settings);
+            setMsg({ ok: true, text: "已保存，即时生效（无需重启）" });
           })
-          .catch(function (error) {
-            setMsg({ kind: 'error', text: '保存失败：' + String(error.message || error) })
-          })
-          .finally(function () {
-            setBusy(false)
-          })
+          .catch((error) => setMsg({ ok: false, text: "保存失败：" + String(error.message || error) }))
+          .finally(() => setBusy(false));
       }
 
       if (!form) {
-        return h('div', { style: S.wrap }, h('div', { style: S.desc }, '正在读取 Cognee 配置…'))
+        return h(
+          "div",
+          { style: { ...CARD, fontSize: 13, color: T.label2 }, "data-testid": "cognee-memory-loading" },
+          msg ? msg.text : "正在读取 Cognee 配置…",
+        );
       }
 
-      var hasKey = Boolean(data && data.hasApiKey)
+      const hasKey = Boolean(data && data.hasApiKey);
+      const num = (key, opts) =>
+        h("input", {
+          type: "number",
+          style: { ...INPUT, width: 140 },
+          value: form[key],
+          min: opts.min,
+          max: opts.max,
+          step: opts.step,
+          onChange: (e) => patch(key, e.target.value === "" ? 0 : Number(e.target.value)),
+        });
 
       return h(
-        'div',
-        { style: S.wrap },
-        h(
-          'div',
-          { style: S.header },
-          h('span', { style: S.title }, 'Cognee 记忆'),
-          h(
-            'span',
-            { style: S.desc },
-            '本地知识库的记忆层：每轮自动检索注入（召回）、对话结束后写回数据集（捕获），并提供 cognee_search / cognee_remember / cognee_cognify 三个工具。',
-          ),
-        ),
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: 14 }, "data-testid": "cognee-memory-settings" },
 
-        // 连接状态
+        // 状态 + 连接
         h(
-          'div',
-          { style: S.card },
+          "div",
+          { style: CARD },
+          h("p", { style: CARD_TITLE }, "连接"),
           h(
-            Row,
-            { label: 'API Key', hint: hasKey ? '已配置：' + data.apiKeyHint : '未配置，去 ' + data.paths.credentialFile + ' 写入' },
-            h('span', { style: hasKey ? S.ok : S.error }, hasKey ? '就绪' : '缺失'),
+            Field,
+            {
+              label: "API Key",
+              hint: hasKey ? "已配置：" + data.apiKeyHint : "未配置，可写入 " + data.paths.credentialFile,
+            },
+            h("span", { style: { fontSize: 12, color: hasKey ? T.ok : T.error } }, hasKey ? "就绪" : "缺失"),
           ),
-          h(
-            Row,
-            { label: '配置文件', hint: data.paths.settingsFile },
-            h('button', { type: 'button', style: S.buttonGhost, onClick: load }, '重新读取'),
-          ),
+          h(Field, { label: "服务地址" },
+            h("input", {
+              style: INPUT,
+              value: form.baseUrl,
+              onChange: (e) => patch("baseUrl", e.target.value),
+            })),
+          h(Field, { label: "数据集名", hint: "写入与检索都围绕这个数据集" },
+            h("input", {
+              style: INPUT,
+              value: form.datasetName,
+              onChange: (e) => patch("datasetName", e.target.value),
+            })),
         ),
 
         // 开关
         h(
-          'div',
-          { style: S.card },
-          h(Row, { label: '自动召回', hint: '每轮对话前检索并注入上下文（超时 ' + form.timeoutMs + 'ms 就跳过）' },
-            h(Toggle, { on: form.autoRecall, onChange: function (v) { patch('autoRecall', v) } })),
-          h(Row, { label: '自动捕获', hint: '每轮结束后把用户消息 + 本轮最终回答写回数据集' },
-            h(Toggle, { on: form.autoCapture, onChange: function (v) { patch('autoCapture', v) } })),
-          h(Row, { label: '自动建图', hint: 'add 之后按冷却时间后台 cognify（不建图就搜不到）' },
-            h(Toggle, { on: form.autoCognify, onChange: function (v) { patch('autoCognify', v) } })),
+          "div",
+          { style: CARD },
+          h("p", { style: CARD_TITLE }, "开关"),
+          h(Field, { label: "自动召回", hint: "每轮对话前检索并注入上下文，超时 " + form.timeoutMs + "ms 就跳过" },
+            h(Toggle, { on: form.autoRecall, testId: "cognee-auto-recall", onChange: (v) => patch("autoRecall", v) })),
+          h(Field, { label: "自动捕获", hint: "每轮结束后把用户消息 + 本轮最终回答写回数据集" },
+            h(Toggle, { on: form.autoCapture, testId: "cognee-auto-capture", onChange: (v) => patch("autoCapture", v) })),
+          h(Field, { label: "自动建图", hint: "add 之后按冷却时间后台 cognify；不建图就搜不到" },
+            h(Toggle, { on: form.autoCognify, testId: "cognee-auto-cognify", onChange: (v) => patch("autoCognify", v) })),
         ),
 
         // 参数
         h(
-          'div',
-          { style: S.card },
-          h(Row, { label: '服务地址' },
-            h('input', {
-              style: S.input,
-              value: form.baseUrl,
-              onChange: function (e) { patch('baseUrl', e.target.value) },
+          "div",
+          { style: CARD },
+          h("p", { style: CARD_TITLE }, "参数"),
+          h(Field, { label: "检索方式", hint: "CHUNKS 纯向量最快；GRAPH_COMPLETION 走 LLM，慢" },
+            h(Select, {
+              value: form.searchType,
+              options: data.searchTypes || ["CHUNKS"],
+              onChange: (v) => patch("searchType", v),
+              testId: "cognee-search-type",
             })),
-          h(Row, { label: '数据集名', hint: '写入和检索都围绕这个数据集' },
-            h('input', {
-              style: S.input,
-              value: form.datasetName,
-              onChange: function (e) { patch('datasetName', e.target.value) },
-            })),
-          h(Row, { label: '检索方式', hint: 'CHUNKS 纯向量最快；GRAPH_COMPLETION 走 LLM，慢' },
+          h(Field, { label: "召回条数" }, num("topK", { min: 1, max: 20, step: 1 })),
+          h(Field, { label: "注入字数上限" }, num("maxChars", { min: 100, max: 4000, step: 50 })),
+          h(Field, { label: "召回超时 (ms)" }, num("timeoutMs", { min: 500, max: 60000, step: 500 })),
+          h(Field, { label: "建图冷却 (ms)", hint: "两次自动 cognify 的最小间隔，默认 300000（5 分钟）" },
+            num("cognifyCooldownMs", { min: 60000, step: 60000 })),
+        ),
+
+        // 操作
+        h(
+          "div",
+          { style: CARD },
+          h(
+            "div",
+            { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
             h(
-              'select',
-              {
-                style: S.select,
-                value: form.searchType,
-                onChange: function (e) { patch('searchType', e.target.value) },
+              "button",
+              { type: "button", style: busy ? { ...BUTTON, ...DISABLED } : BUTTON, disabled: busy, onClick: save, "data-testid": "cognee-save" },
+              busy ? "保存中…" : "保存",
+            ),
+            h("button", { type: "button", style: busy ? { ...BUTTON_GHOST, ...DISABLED } : BUTTON_GHOST, disabled: busy, onClick: load }, "撤销修改"),
+            msg ? h("span", { style: { fontSize: 12, color: msg.ok ? T.ok : T.error } }, msg.text) : null,
+          ),
+          h(
+            "p",
+            {
+              style: {
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: 11,
+                color: T.label3,
+                wordBreak: "break-all",
+                margin: 0,
+                marginTop: 10,
               },
-              (data.searchTypes || ['CHUNKS']).map(function (type) {
-                return h('option', { key: type, value: type }, type)
-              }),
-            )),
-          h(Row, { label: '召回条数', hint: '每次最多注入几条' },
-            h('input', {
-              style: S.input,
-              type: 'number',
-              min: 1,
-              max: 20,
-              value: form.topK,
-              onChange: function (e) { patch('topK', Number(e.target.value)) },
-            })),
-          h(Row, { label: '注入字数上限', hint: '召回内容超过这个长度会截断' },
-            h('input', {
-              style: S.input,
-              type: 'number',
-              min: 100,
-              max: 4000,
-              step: 50,
-              value: form.maxChars,
-              onChange: function (e) { patch('maxChars', Number(e.target.value)) },
-            })),
-          h(Row, { label: '召回超时 (ms)', hint: '超时就不注入，不阻塞对话' },
-            h('input', {
-              style: S.input,
-              type: 'number',
-              min: 500,
-              max: 60000,
-              step: 500,
-              value: form.timeoutMs,
-              onChange: function (e) { patch('timeoutMs', Number(e.target.value)) },
-            })),
-          h(Row, { label: '建图冷却 (ms)', hint: '两次自动 cognify 的最小间隔，默认 5 分钟' },
-            h('input', {
-              style: S.input,
-              type: 'number',
-              min: 60000,
-              step: 60000,
-              value: form.cognifyCooldownMs,
-              onChange: function (e) { patch('cognifyCooldownMs', Number(e.target.value)) },
-            })),
-        ),
-
-        h(
-          'div',
-          { style: { display: 'flex', alignItems: 'center', gap: 12 } },
-          h('button', { type: 'button', style: S.button, onClick: save, disabled: busy }, busy ? '保存中…' : '保存'),
-          h('button', { type: 'button', style: S.buttonGhost, onClick: load, disabled: busy }, '撤销修改'),
-          msg.text ? h('span', { style: msg.kind === 'error' ? S.error : S.ok }, msg.text) : null,
-        ),
-
-        h(
-          'span',
-          { style: S.mono },
-          '配置写入 ' + data.paths.settingsFile + '，优先级高于 bundle 默认值；改完立即生效，不需要重启 DSH。',
-        ),
-      )
-    }
-
-    function apply(ctx) {
-      window.__DSH_COGNEE_MEMORY_CLIENT__ = true
-      ctx.slots.inject('settings.section', function () {
-        return ctx.slots.register(
-          {
-            name: 'settings.section',
-            id: 'cognee-memory',
-            order: 26,
-            label: function () {
-              return 'Cognee 记忆'
             },
-          },
-          SettingsPage,
-        )
-      })
-    }
+            "配置写入 " + data.paths.settingsFile + "，优先级高于 bundle 默认值；保存后立即生效，不需要重启 DSH。",
+          ),
+        ),
+      );
+    };
+  }
 
-    exports.apply = apply
-    exports.inject = ['slots']
-    return module.exports
-  },
-})
+  const manifest = "@wfm-cn/dsh-cognee-memory";
+  const loader = globalThis.__ModuleLoader__;
+  if (typeof loader === "object" && loader !== null && typeof loader.load === "function") {
+    loader.load({
+      id: manifest,
+      factory: (require) => {
+        const Panel = createPanel(require);
+        function apply(ctx) {
+          globalThis.__DSH_COGNEE_MEMORY_CLIENT__ = true;
+          if (!ctx.slots || typeof ctx.slots.inject !== "function") {
+            globalThis.__DSH_COGNEE_MEMORY_ERR__ = "slots 服务不可用";
+            return;
+          }
+          ctx.slots.inject("settings.section", () =>
+            ctx.slots.register(
+              { name: "settings.section", id: "cognee-memory", order: 26, label: () => "Cognee 记忆" },
+              Panel,
+            ),
+          );
+        }
+        const exports = {};
+        exports.apply = apply;
+        exports.inject = ["slots"];
+        return exports;
+      },
+    });
+  }
+})();
