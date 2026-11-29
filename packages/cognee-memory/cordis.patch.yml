@@ -1,0 +1,16 @@
+- insert:
+    - id: cognee-memory
+      name: '@wfm-cn/dsh-cognee-memory'
+      config:
+        baseUrl: http://localhost:8000
+        datasetName: dsh
+        # 自动召回：每轮对话前检索并注入（默认开）
+        autoRecall: true
+        # 自动捕获：每轮结束后写回 Cognee（默认开）
+        autoCapture: true
+        # 召回取几条、注入多少字、超时多久
+        topK: 3
+        maxChars: 400
+        timeoutMs: 3000
+        # CHUNKS 纯向量、快；GRAPH_COMPLETION 走 LLM、慢
+        searchType: CHUNKS

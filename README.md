@@ -9,6 +9,7 @@
 | [`@wfm-cn/dsh-mcp-connectors`](packages/mcp-connectors) | MCP 连接器管理器：HTTP / stdio / 企业微信连接器，微信 ClawBot 扫码登录并接入已绑定的 DSH 会话 | ✅ `0.7.0` |
 | [`@wfm-cn/dsh-storage`](packages/storage) | 会话记录持久化 + 多设备共享记忆库：把 session 事件流投影到 MySQL / PostgreSQL / SQLite / SQL Server，不替换 dsh 本地持久化 | ✅ `0.3.3` |
 | [`@wfm-cn/dsh-mem0-memory`](packages/mem0-memory) | Mem0 长期记忆接入：自动回忆、自动沉淀，并提供 `search_memory` / `add_memory` 工具 | — |
+| [`@wfm-cn/dsh-cognee-memory`](packages/cognee-memory) | 把本地 Cognee 接进 DSH：自动召回 + 自动捕获 + `cognee_search` / `cognee_remember` / `cognee_cognify` | — |
 | [`@wfm-cn/dsh-tdai-session-header`](packages/tdai-session-header) | 把 DSH 会话 id 注入 tdai Memory Proxy 请求头，使代理能按会话弹团队选择表单并注入团队资产 | — |
 
 ## 结构
@@ -17,6 +18,7 @@
 packages/
   mcp-connectors/        @wfm-cn/dsh-mcp-connectors
   storage/               @wfm-cn/dsh-storage
+  cognee-memory/         @wfm-cn/dsh-cognee-memory
   mem0-memory/           @wfm-cn/dsh-mem0-memory
   tdai-session-header/   @wfm-cn/dsh-tdai-session-header
 ```

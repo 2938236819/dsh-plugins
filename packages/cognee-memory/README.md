@@ -1,0 +1,78 @@
+# @wfm-cn/dsh-cognee-memory
+
+把本地 [Cognee](https://github.com/topoteretes/cognee) 知识库接进 DSH 的插件。
+
+## 它做什么
+
+| 能力 | 钩子 | 默认 |
+|---|---|---|
+| **自动召回**：每轮对话前检索 Cognee，把命中片段注入上下文 | `system-prompt/assemble` | 开 |
+| **自动捕获**：每轮结束后把对话写回 Cognee 数据集 | `session/event` | 开 |
+| `cognee_search` 工具：显式检索 | — | 始终可用 |
+| `cognee_remember` 工具：写入一条事实/笔记 | — | 始终可用 |
+| `cognee_cognify` 工具：对该数据集建图（走 LLM，慢） | — | 始终可用 |
+
+**不是 MCP**：MCP 是模型主动调用的工具，不会自动注入。要做「自动」，必须挂宿主事件钩子——这就是本插件与 MCP 方案的区别。
+
+## 配置
+
+```yaml
+- insert:
+    - id: cognee-memory
+      name: '@wfm-cn/dsh-cognee-memory'
+      config:
+        baseUrl: http://localhost:8000
+        datasetName: dsh
+        autoRecall: true      # 关成 false 就只保留工具
+        autoCapture: true     # 关成 false 就不写回
+        topK: 3               # 召回几条
+        maxChars: 400         # 注入多少字（超出截断）
+        timeoutMs: 3000       # 召回超时，超时就不注入、不阻塞对话
+        searchType: CHUNKS    # CHUNKS 纯向量快；GRAPH_COMPLETION 走 LLM 慢
+```
+
+### API Key 放哪
+
+Cognee 用 `X-Api-Key` 鉴权（**不是** Bearer）。按优先级：
+
+1. `config.apiKey`（不推荐，会进 git）
+2. 环境变量 `COGNEE_API_KEY`（或 `config.apiKeyEnv` 指定的变量名）
+3. 文件 `~/.dsh/cognee-api-key`（推荐，`chmod 600`）
+
+从 Cognee 生成 key：
+
+```bash
+# 先在 dashboard 的 API Keys 页创建，或直接调后端
+curl -X POST http://localhost:8000/api/v1/auth/api-keys \
+  -H "Authorization: Bearer <登录 token>" \
+  -H 'Content-Type: application/json' -d '{"name":"dsh"}'
+# 把返回的 key 写入文件
+printf '%s' '<key>' > ~/.dsh/cognee-api-key && chmod 600 ~/.dsh/cognee-api-key
+```
+
+## 设计取舍
+
+- **默认 `CHUNKS`**：纯向量检索，实测约 1.5s，返回干净原文。`GRAPH_COMPLETION` 会再调一次 LLM，慢且返回的是提示词包装（"The question is: ..."），只适合显式检索。
+- **召回超时 3s**：超时直接放弃注入。记忆不值得阻塞对话。
+- **捕获只做 `add`（切片+向量化）**，不自动 `cognify`：建图要走 LLM，每轮都跑会烧钱。需要建图时显式调 `cognee_cognify`。
+- **失败静默**：Cognee 没启动、key 未配置、请求超时，都只打一条 warn，不影响对话。
+
+## 与 tdai 的关系
+
+两者可以并存，但**注入位置会重叠**：
+
+- tdai：对话记忆（我们聊过什么），通过 model provider 注入
+- 本插件：知识事实（笔记/文档里的知识点），通过 `system-prompt/assemble` 注入
+
+如果发现上下文里两份内容重复，把 `autoRecall` 关掉（只留工具）是最省的选择。
+
+## 验证
+
+```bash
+# 不启动 DSH 也能验证 HTTP 层
+node -e "
+import('$(pwd)/index.js').then(async (m) => {
+  const c = m.createCogneeClient({ baseUrl: 'http://localhost:8000', datasetName: 'dsh' })
+  console.log(await c.search('测试'))
+})"
+```
