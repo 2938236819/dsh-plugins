@@ -24,6 +24,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { createCogneeWriteQueue } from './cognee-queue.js'
+
 export const name = 'cognee-memory'
 
 /** 宿主需要这两个服务：tools 注册工具，webServer 给设置页开路由。 */
@@ -34,6 +36,7 @@ const SETTINGS_FILE = join(homedir(), '.dsh', 'cognee-memory.json')
 const DEFAULT_CREDENTIAL_FILE = join(homedir(), '.dsh', 'cognee-api-key')
 const DEFAULT_BASE_URL = 'http://localhost:8000'
 const DEFAULT_DATASET = 'dsh'
+const DEFAULT_QUEUE_FILE = join(homedir(), '.dsh', 'cognee-memory-queue', 'cognee.jsonl')
 
 const DEFAULTS = {
   baseUrl: DEFAULT_BASE_URL,
@@ -41,6 +44,7 @@ const DEFAULTS = {
   autoRecall: true,
   autoCapture: true,
   autoCognify: true,
+  captureRetry: true,
   topK: 3,
   maxChars: 400,
   timeoutMs: 3000,
@@ -84,6 +88,7 @@ export function normalizeSettings(input = {}) {
     autoRecall: toBool(merged.autoRecall, DEFAULTS.autoRecall),
     autoCapture: toBool(merged.autoCapture, DEFAULTS.autoCapture),
     autoCognify: toBool(merged.autoCognify, DEFAULTS.autoCognify),
+    captureRetry: toBool(merged.captureRetry, DEFAULTS.captureRetry),
     topK: Math.min(20, toPositiveInt(merged.topK, DEFAULTS.topK)),
     maxChars: Math.min(4000, toPositiveInt(merged.maxChars, DEFAULTS.maxChars)),
     timeoutMs: Math.min(60000, toPositiveInt(merged.timeoutMs, DEFAULTS.timeoutMs)),
@@ -341,6 +346,20 @@ export function apply(ctx, config = {}) {
   let settings = normalizeSettings(config)
   let client = createCogneeClient(settings)
 
+  // ── 写入必达队列（WAL + 退避补写）──────────────────────────────────────────
+  // addFn 闭包读当前 client：设置页热更后自动用新 client。
+  let queueLastError = null
+  const queue = createCogneeWriteQueue({
+    queueFile: typeof config.queueFile === 'string' && config.queueFile.trim() ? config.queueFile.trim() : DEFAULT_QUEUE_FILE,
+    addFn: (text) => client.add(text),
+    onAttempt: (info) => {
+      if (info.ok) queueLastError = null
+      else queueLastError = info.error ?? 'unknown'
+    },
+  })
+  // cordis 语义：effect 回调立即执行，返回值（若是函数）作为卸载清理回调。
+  ctx.effect(() => queue.dispose)
+
   // 启动时把落盘的覆盖项读进来（异步，不阻塞 apply）。
   void readSettingsFile()
     .then((stored) => {
@@ -428,11 +447,16 @@ export function apply(ctx, config = {}) {
       const conversation = messages.map((message) => `${message.role}：${message.text}`).join('\n')
       if (conversation.length < settings.minCaptureChars) return
 
-      void client
-        .add(conversation.slice(0, settings.maxCaptureChars))
-        .catch((error) =>
+      const captureText = conversation.slice(0, settings.maxCaptureChars)
+      if (settings.captureRetry) {
+        void queue.submit(captureText).then((result) => {
+          if (result === 'failed') log('warn', 'cognee-memory: 自动捕获提交失败（WAL 写入失败），记忆未能保存')
+        })
+      } else {
+        void client.add(captureText).catch((error) =>
           log('warn', 'cognee-memory: 自动捕获失败：%s', error instanceof Error ? error.message : String(error)),
         )
+      }
     } catch (error) {
       log('warn', 'cognee-memory: 捕获钩子异常：%s', error instanceof Error ? error.message : String(error))
     }
@@ -498,6 +522,13 @@ export function apply(ctx, config = {}) {
         async execute(args) {
           const text = typeof args?.text === 'string' ? args.text.trim() : ''
           if (!text) return '请提供要记住的内容。'
+          if (settings.captureRetry) {
+            const result = await queue.submit(text)
+            if (result === 'written') return `已写入 Cognee 数据集「${settings.datasetName}」（${text.length} 字）。`
+            if (result === 'queued')
+              return `已排队待补写（当前队列 ${queue.size()} 条），服务恢复后自动写入。`
+            return '提交失败：WAL 写入失败，记忆未能保存。'
+          }
           await client.add(text)
           return `已写入 Cognee 数据集「${settings.datasetName}」（${text.length} 字）。`
         },
@@ -544,6 +575,7 @@ export function apply(ctx, config = {}) {
         paths: { settingsFile: SETTINGS_FILE, credentialFile: DEFAULT_CREDENTIAL_FILE },
         hasApiKey: Boolean(key),
         apiKeyHint: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : '',
+        queue: { size: queue.size(), lastError: queueLastError },
       }
     }
 
@@ -557,6 +589,15 @@ export function apply(ctx, config = {}) {
           try {
             if (method === 'GET' && (path === '/config' || path === '/config.json' || path === '/state')) {
               sendJson(res, 200, await state())
+              return
+            }
+            if (method === 'GET' && path === '/queue') {
+              sendJson(res, 200, { size: queue.size(), lastError: queueLastError })
+              return
+            }
+            if (method === 'POST' && path === '/flush') {
+              const flushed = await queue.flush()
+              sendJson(res, 200, { flushed })
               return
             }
             if (method === 'POST' && (path === '/config' || path === '/save')) {

@@ -27,6 +27,7 @@
   "files": [
     "index.js",
     "client.js",
+    "cognee-queue.js",
     "cordis.patch.yml",
     "README.md"
   ],
