@@ -1,6 +1,6 @@
 {
   "name": "@wfm-cn/dsh-cognee-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "把本地 Cognee 知识库接进 DSH：自动召回（system-prompt 钩子）+ 自动捕获（session 钩子）+ cognee_search / cognee_remember / cognee_cognify 三个工具。",
   "keywords": [
@@ -18,16 +18,26 @@
     "directory": "packages/cognee-memory"
   },
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "README.md"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ]
     }
   }
 }

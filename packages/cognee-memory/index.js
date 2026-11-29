@@ -8,25 +8,49 @@
  *   2. 自动捕获 —— `session/event` 钩子：每轮结束时把这一轮的用户/助手消息
  *      追加进 Cognee 的指定数据集（默认开，可关）。
  *   3. 三个工具 —— `cognee_search` / `cognee_remember` / `cognee_cognify`。
+ *   4. 设置页 —— 客户端半部注册 `settings.section`，通过本文件的 HTTP 路由读写配置。
+ *
+ * 配置来源优先级：`~/.dsh/cognee-memory.json`（设置页写入） > bundle 配置（cordis.patch.yml）。
  *
  * 设计取舍：
- *   - 默认 `searchType: 'CHUNKS'`（纯向量，不调 LLM，实测 ~1.5s）；
- *     `GRAPH_COMPLETION` 会再走一次 LLM，慢且返回的是提示词包装，只适合显式检索。
+ *   - 默认 `searchType: 'CHUNKS'`（纯向量，不调 LLM，实测 ~1.5s）。
  *   - 召回有超时（默认 3s），超时就放弃注入，绝不阻塞对话。
- *   - 捕获只做 `add`（切片 + 向量化），不自动 `cognify`（建图要走 LLM，贵）。
- *     需要建图时显式调 `cognee_cognify`。
+ *   - Cognee 的 `add` 只入库，**不 cognify 就搜不到**（404 NoDataError）。所以 add 之后
+ *     按冷却时间在后台补一次 cognify；冷却默认 5 分钟，避免每轮都烧 LLM。
  *   - 鉴权用 Cognee 的 API Key（`X-Api-Key` 头）；Bearer 不接受。
  */
 
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export const name = 'cognee-memory'
 
+/** 宿主需要这两个服务：tools 注册工具，webServer 给设置页开路由。 */
+export const inject = ['tools', 'webServer']
+
+const ROUTE = '/cognee-memory'
+const SETTINGS_FILE = join(homedir(), '.dsh', 'cognee-memory.json')
+const DEFAULT_CREDENTIAL_FILE = join(homedir(), '.dsh', 'cognee-api-key')
 const DEFAULT_BASE_URL = 'http://localhost:8000'
 const DEFAULT_DATASET = 'dsh'
-const DEFAULT_CREDENTIAL_FILE = join(homedir(), '.dsh', 'cognee-api-key')
+
+const DEFAULTS = {
+  baseUrl: DEFAULT_BASE_URL,
+  datasetName: DEFAULT_DATASET,
+  autoRecall: true,
+  autoCapture: true,
+  autoCognify: true,
+  topK: 3,
+  maxChars: 400,
+  timeoutMs: 3000,
+  searchType: 'CHUNKS',
+  cognifyCooldownMs: 300000,
+  minCaptureChars: 40,
+  maxCaptureChars: 4000,
+}
+
+const SEARCH_TYPES = ['CHUNKS', 'SUMMARIES', 'GRAPH_COMPLETION']
 
 /** 工具输出统一按纯文本回给模型。 */
 const TEXT_OUTPUT = {
@@ -41,6 +65,47 @@ function trimTrailingSlash(value) {
 function toPositiveInt(value, fallback) {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
+}
+
+function toBool(value, fallback) {
+  if (typeof value === 'boolean') return value
+  if (value === 'true' || value === '1' || value === 1) return true
+  if (value === 'false' || value === '0' || value === 0) return false
+  return fallback
+}
+
+/** 把任意来源（bundle 配置 / 设置页 / 文件）收敛成一份合法配置。 */
+export function normalizeSettings(input = {}) {
+  const merged = { ...DEFAULTS, ...(input || {}) }
+  const searchType = String(merged.searchType || DEFAULTS.searchType).toUpperCase()
+  return {
+    baseUrl: trimTrailingSlash(merged.baseUrl || DEFAULT_BASE_URL),
+    datasetName: String(merged.datasetName || DEFAULT_DATASET).trim() || DEFAULT_DATASET,
+    autoRecall: toBool(merged.autoRecall, DEFAULTS.autoRecall),
+    autoCapture: toBool(merged.autoCapture, DEFAULTS.autoCapture),
+    autoCognify: toBool(merged.autoCognify, DEFAULTS.autoCognify),
+    topK: Math.min(20, toPositiveInt(merged.topK, DEFAULTS.topK)),
+    maxChars: Math.min(4000, toPositiveInt(merged.maxChars, DEFAULTS.maxChars)),
+    timeoutMs: Math.min(60000, toPositiveInt(merged.timeoutMs, DEFAULTS.timeoutMs)),
+    searchType: SEARCH_TYPES.includes(searchType) ? searchType : DEFAULTS.searchType,
+    cognifyCooldownMs: toPositiveInt(merged.cognifyCooldownMs, DEFAULTS.cognifyCooldownMs),
+    minCaptureChars: toPositiveInt(merged.minCaptureChars, DEFAULTS.minCaptureChars),
+    maxCaptureChars: Math.min(20000, toPositiveInt(merged.maxCaptureChars, DEFAULTS.maxCaptureChars)),
+  }
+}
+
+async function readSettingsFile() {
+  try {
+    const raw = await readFile(SETTINGS_FILE, 'utf8')
+    return JSON.parse(raw)
+  } catch {
+    return {}
+  }
+}
+
+async function writeSettingsFile(settings) {
+  await mkdir(dirname(SETTINGS_FILE), { recursive: true })
+  await writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8')
 }
 
 /** 从 DSH 消息对象里尽量稳定地取出文本。 */
@@ -82,11 +147,11 @@ export function createCogneeClient(options = {}) {
   const cognifyTimeoutMs = toPositiveInt(options.cognifyTimeoutMs, 600000)
   const maxChars = toPositiveInt(options.maxChars, 400)
   const autoCognify = options.autoCognify !== false
-  const cognifyCooldownMs = toPositiveInt(options.cognifyCooldownMs, 300000) // 默认 5 分钟
-  let lastCognifyAt = 0
-  let cognifyInFlight = false
+  const cognifyCooldownMs = toPositiveInt(options.cognifyCooldownMs, 300000)
 
   let cachedKey = options.apiKey ? String(options.apiKey).trim() : ''
+  let lastCognifyAt = 0
+  let cognifyInFlight = false
 
   async function resolveApiKey() {
     if (cachedKey) return cachedKey
@@ -110,13 +175,13 @@ export function createCogneeClient(options = {}) {
       throw new Error(
         'cognee-memory: 缺少 API Key。请把 key 写入 ' +
           (options.credentialFile || DEFAULT_CREDENTIAL_FILE) +
-          '，或设置环境变量 COGNEE_API_KEY。',
+          '，或在设置页填写。',
       )
     }
     return { 'x-api-key': key, ...extra }
   }
 
-  /** 检索：返回命中的原文片段数组。 */
+  /** 检索：返回命中的原文片段数组。未建图（404 NoDataError）视为空结果。 */
   async function search(query, limit = topK, timeoutMs = recallTimeoutMs) {
     const res = await fetchWithTimeout(
       `${baseUrl}/api/v1/search`,
@@ -134,8 +199,6 @@ export function createCogneeClient(options = {}) {
       timeoutMs,
     )
     if (!res.ok) {
-      // 数据集存在但还没 cognify 时，Cognee 返回 404 + NoDataError。
-      // 对「自动召回」来说这不是错误，只是暂时没有可检索内容。
       if (res.status === 404) {
         const detail = await res.json().catch(() => ({}))
         const message = String(detail?.detail ?? '')
@@ -151,7 +214,7 @@ export function createCogneeClient(options = {}) {
       .filter((text) => text.length > 0)
   }
 
-  /** 捕获：把一段对话文本追加到数据集（切片 + 向量化，不建图）。 */
+  /** 捕获：把一段对话文本追加到数据集（切片入库，不建图）。 */
   async function add(text) {
     const form = new FormData()
     form.set('datasetName', datasetName)
@@ -164,8 +227,6 @@ export function createCogneeClient(options = {}) {
     )
     if (!res.ok) throw new Error(`Cognee add 失败: HTTP ${res.status}`)
 
-    // add 只完成切片入库，数据集仍需 cognify 才有可检索的知识图谱。
-    // 这里按冷却时间在后台补一次，避免「写进去了却永远搜不到」。
     maybeCognify()
     return res.json().catch(() => ({}))
   }
@@ -219,106 +280,143 @@ export function createCogneeClient(options = {}) {
     return ['<cognee-memory source="cognee" dataset="' + datasetName + '">', ...lines, '</cognee-memory>'].join('\n')
   }
 
-  return { search, add, cognify, formatRecall, baseUrl, datasetName, topK, maxChars }
+  return {
+    search,
+    add,
+    cognify,
+    formatRecall,
+    baseUrl,
+    datasetName,
+    topK,
+    maxChars,
+    hasApiKey: Boolean(cachedKey),
+    resolveApiKey,
+  }
+}
+
+async function readJsonBody(req, limit = 64 * 1024) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > limit) throw new Error('请求体过大')
+    chunks.push(chunk)
+  }
+  if (chunks.length === 0) return {}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.end(body)
 }
 
 export function apply(ctx, config = {}) {
-  const client = createCogneeClient(config)
-  const autoRecall = config.autoRecall !== false
-  const autoCapture = config.autoCapture !== false
-  const minCaptureChars = toPositiveInt(config.minCaptureChars, 40)
-  const maxCaptureChars = toPositiveInt(config.maxCaptureChars, 4000)
   const log = (level, ...args) => ctx.logger?.[level]?.(...args)
 
-  // ── 自动召回 ────────────────────────────────────────────────────────────────
-  if (autoRecall) {
-    ctx.on('system-prompt/assemble', async (_input, context, next) => {
-      const assembly = await next()
-      try {
-        const session = context?.agent?.session
-        const messages = typeof session?.deriveMessages === 'function' ? session.deriveMessages() : []
-        const lastUser = [...messages]
-          .reverse()
-          .find((message) => message?.role === 'user' && (!message?.source?.kind || message.source.kind === 'user'))
-        const query = extractText(lastUser).trim()
-        if (query.length < 2) return assembly
+  // settings 是活对象：设置页保存后整体替换，钩子每次读取最新值。
+  let settings = normalizeSettings(config)
+  let client = createCogneeClient(settings)
 
-        const snippets = await client.search(query)
-        const text = client.formatRecall(snippets)
-        if (!text) return assembly
-
-        return {
-          ...assembly,
-          contexts: [...(assembly?.contexts ?? []), { name: 'cognee:recall', text }],
-        }
-      } catch (error) {
-        // 召回失败不能影响正常对话（含超时、Cognee 未启动、key 未配置）
-        log('warn', 'cognee-memory: 自动召回跳过：%s', error instanceof Error ? error.message : String(error))
-        return assembly
-      }
+  // 启动时把落盘的覆盖项读进来（异步，不阻塞 apply）。
+  void readSettingsFile()
+    .then((stored) => {
+      if (!stored || Object.keys(stored).length === 0) return
+      settings = normalizeSettings({ ...config, ...stored })
+      client = createCogneeClient(settings)
+      log('info', 'cognee-memory: 已加载设置文件 %s', SETTINGS_FILE)
     })
-  }
+    .catch(() => {})
+
+  // ── 自动召回 ────────────────────────────────────────────────────────────────
+  ctx.on('system-prompt/assemble', async (_input, context, next) => {
+    const assembly = await next()
+    if (!settings.autoRecall) return assembly
+    try {
+      const session = context?.agent?.session
+      const messages = typeof session?.deriveMessages === 'function' ? session.deriveMessages() : []
+      const lastUser = [...messages]
+        .reverse()
+        .find((message) => message?.role === 'user' && (!message?.source?.kind || message.source.kind === 'user'))
+      const query = extractText(lastUser).trim()
+      if (query.length < 2) return assembly
+
+      const snippets = await client.search(query)
+      const text = client.formatRecall(snippets)
+      if (!text) return assembly
+
+      return {
+        ...assembly,
+        contexts: [...(assembly?.contexts ?? []), { name: 'cognee:recall', text }],
+      }
+    } catch (error) {
+      log('warn', 'cognee-memory: 自动召回跳过：%s', error instanceof Error ? error.message : String(error))
+      return assembly
+    }
+  })
 
   // ── 自动捕获 ────────────────────────────────────────────────────────────────
-  if (autoCapture) {
-    const sessionStates = new WeakMap()
-    const stateFor = (session) => {
-      let state = sessionStates.get(session)
-      if (!state) {
-        state = { messages: [], lastAssistant: '' }
-        sessionStates.set(session, state)
-      }
-      return state
+  const sessionStates = new WeakMap()
+  const stateFor = (session) => {
+    let state = sessionStates.get(session)
+    if (!state) {
+      state = { messages: [], lastAssistant: '' }
+      sessionStates.set(session, state)
     }
-
-    ctx.on('session/event', (session, event) => {
-      try {
-        const type = event?.type
-        if (type === 'turn/start') {
-          const fresh = stateFor(session)
-          fresh.messages = []
-          fresh.lastAssistant = ''
-          return
-        }
-        if (type === 'user/message' || type === 'assistant/message') {
-          const payload = type === 'assistant/message' ? (event.data?.message ?? event.data) : event.data
-          if (type === 'user/message' && payload?.source?.kind && payload.source.kind !== 'user') return
-          const text = extractText(payload).trim()
-          if (!text) return
-          const state = stateFor(session)
-          if (type === 'user/message') {
-            state.messages.push({ role: '用户', text })
-          } else {
-            // 一轮里助手可能有多条消息（工具调用之间的旁白），只保留最后一条：
-            // 那才是这一轮真正的回答，前面的过程叙述写进记忆只会变成噪声。
-            state.lastAssistant = text
-          }
-          return
-        }
-        if (type !== 'turn/end') return
-
-        const state = stateFor(session)
-        const messages = state.messages
-        const lastAssistant = state.lastAssistant
-        state.messages = []
-        state.lastAssistant = ''
-        const reason = event.data?.reason?.kind
-        if (reason && reason !== 'completed') return
-
-        if (lastAssistant) messages.push({ role: '助手', text: lastAssistant })
-        const conversation = messages.map((message) => `${message.role}：${message.text}`).join('\n')
-        if (conversation.length < minCaptureChars) return
-
-        void client
-          .add(conversation.slice(0, maxCaptureChars))
-          .catch((error) =>
-            log('warn', 'cognee-memory: 自动捕获失败：%s', error instanceof Error ? error.message : String(error)),
-          )
-      } catch (error) {
-        log('warn', 'cognee-memory: 捕获钩子异常：%s', error instanceof Error ? error.message : String(error))
-      }
-    })
+    return state
   }
+
+  ctx.on('session/event', (session, event) => {
+    if (!settings.autoCapture) return
+    try {
+      const type = event?.type
+      if (type === 'turn/start') {
+        const fresh = stateFor(session)
+        fresh.messages = []
+        fresh.lastAssistant = ''
+        return
+      }
+      if (type === 'user/message' || type === 'assistant/message') {
+        const payload = type === 'assistant/message' ? (event.data?.message ?? event.data) : event.data
+        if (type === 'user/message' && payload?.source?.kind && payload.source.kind !== 'user') return
+        const text = extractText(payload).trim()
+        if (!text) return
+        const state = stateFor(session)
+        if (type === 'user/message') {
+          state.messages.push({ role: '用户', text })
+        } else {
+          // 一轮里助手可能有多条消息（工具调用之间的旁白），只保留最后一条：
+          // 那才是这一轮真正的回答，前面的过程叙述写进记忆只会变成噪声。
+          state.lastAssistant = text
+        }
+        return
+      }
+      if (type !== 'turn/end') return
+
+      const state = stateFor(session)
+      const messages = state.messages
+      const lastAssistant = state.lastAssistant
+      state.messages = []
+      state.lastAssistant = ''
+      const reason = event.data?.reason?.kind
+      if (reason && reason !== 'completed') return
+
+      if (lastAssistant) messages.push({ role: '助手', text: lastAssistant })
+      const conversation = messages.map((message) => `${message.role}：${message.text}`).join('\n')
+      if (conversation.length < settings.minCaptureChars) return
+
+      void client
+        .add(conversation.slice(0, settings.maxCaptureChars))
+        .catch((error) =>
+          log('warn', 'cognee-memory: 自动捕获失败：%s', error instanceof Error ? error.message : String(error)),
+        )
+    } catch (error) {
+      log('warn', 'cognee-memory: 捕获钩子异常：%s', error instanceof Error ? error.message : String(error))
+    }
+  })
 
   // ── 工具 ────────────────────────────────────────────────────────────────────
   ctx.inject(['tools'], (toolCtx) => {
@@ -342,7 +440,7 @@ export function apply(ctx, config = {}) {
             searchType: {
               type: 'string',
               description: 'CHUNKS（默认，快、纯向量）/ SUMMARIES / GRAPH_COMPLETION（走 LLM，较慢）',
-              enum: ['CHUNKS', 'SUMMARIES', 'GRAPH_COMPLETION'],
+              enum: SEARCH_TYPES,
             },
           },
           required: ['query'],
@@ -353,10 +451,10 @@ export function apply(ctx, config = {}) {
         async execute(args) {
           const query = typeof args?.query === 'string' ? args.query.trim() : ''
           if (!query) return '请提供检索词。'
-          const limit = toPositiveInt(args?.limit, 3)
+          const limit = toPositiveInt(args?.limit, settings.topK)
           const snippets = await client.search(query, limit, 60000)
           if (snippets.length === 0) {
-            return `Cognee 中没有找到相关内容（数据集「${client.datasetName}」可能还没有 cognify 建图，可调用 cognee_cognify）。`
+            return `Cognee 中没有找到相关内容（数据集「${settings.datasetName}」可能还没有 cognify 建图，可调用 cognee_cognify）。`
           }
           return snippets
             .map((snippet, index) => `${index + 1}. ${snippet.replace(/\s+/g, ' ').trim()}`)
@@ -366,8 +464,7 @@ export function apply(ctx, config = {}) {
       {
         name: 'cognee_remember',
         description:
-          '把一条事实或一段笔记写入本地 Cognee 知识库（切片 + 向量化，立即可检索；暂不建图）。' +
-          '如需把这些内容纳入知识图谱，之后再调用 cognee_cognify。',
+          '把一条事实或一段笔记写入本地 Cognee 知识库（切片入库，立即可被 add 记录；需 cognify 后才可检索）。',
         parameters: {
           type: 'object',
           properties: {
@@ -382,7 +479,7 @@ export function apply(ctx, config = {}) {
           const text = typeof args?.text === 'string' ? args.text.trim() : ''
           if (!text) return '请提供要记住的内容。'
           await client.add(text)
-          return `已写入 Cognee 数据集「${client.datasetName}」（${text.length} 字）。`
+          return `已写入 Cognee 数据集「${settings.datasetName}」（${text.length} 字）。`
         },
       },
       {
@@ -395,8 +492,10 @@ export function apply(ctx, config = {}) {
         timeoutMs: 900000,
         async execute() {
           const result = await client.cognify()
-          const statuses = Object.values(result ?? {}).map((item) => item?.status).filter(Boolean)
-          return `已触发 cognify，数据集「${client.datasetName}」，状态：${statuses.join(', ') || '已提交'}。`
+          const statuses = Object.values(result ?? {})
+            .map((item) => item?.status)
+            .filter(Boolean)
+          return `已触发 cognify，数据集「${settings.datasetName}」，状态：${statuses.join(', ') || '已提交'}。`
         },
       },
     ]
@@ -406,5 +505,54 @@ export function apply(ctx, config = {}) {
     }
 
     log('info', 'cognee-memory: 已注册 %d 个工具（%s）', definitions.length, client.baseUrl)
+  })
+
+  // ── 设置页用的 HTTP 路由 ────────────────────────────────────────────────────
+  ctx.inject(['webServer'], (webCtx) => {
+    const webServer = webCtx.get('webServer')
+    if (!webServer || typeof webServer.register !== 'function') {
+      log('warn', 'cognee-memory: webServer 服务不可用，设置页路由未注册')
+      return
+    }
+
+    async function state() {
+      const key = await client.resolveApiKey().catch(() => '')
+      return {
+        settings,
+        defaults: DEFAULTS,
+        searchTypes: SEARCH_TYPES,
+        paths: { settingsFile: SETTINGS_FILE, credentialFile: DEFAULT_CREDENTIAL_FILE },
+        hasApiKey: Boolean(key),
+        apiKeyHint: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : '',
+      }
+    }
+
+    webCtx.effect(() =>
+      webServer.register({
+        kind: 'prefix',
+        path: ROUTE,
+        handler: async (req, res) => {
+          const path = (req.url ?? '/').split('?')[0].slice(ROUTE.length) || '/'
+          const method = req.method ?? 'GET'
+          try {
+            if (method === 'GET' && (path === '/config' || path === '/config.json' || path === '/state')) {
+              sendJson(res, 200, await state())
+              return
+            }
+            if (method === 'POST' && (path === '/config' || path === '/save')) {
+              const body = await readJsonBody(req)
+              settings = normalizeSettings({ ...settings, ...body })
+              client = createCogneeClient(settings)
+              await writeSettingsFile(settings)
+              sendJson(res, 200, { ok: true, ...(await state()) })
+              return
+            }
+            sendJson(res, 404, { error: `unknown route: ${method} ${path}` })
+          } catch (error) {
+            sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+          }
+        },
+      }),
+    )
   })
 }

@@ -14,6 +14,16 @@
 
 **不是 MCP**：MCP 是模型主动调用的工具，不会自动注入。要做「自动」，必须挂宿主事件钩子——这就是本插件与 MCP 方案的区别。
 
+## 设置页（v0.2.0 新增）
+
+DSH **设置 → 左侧「Cognee 记忆」** 里可以直接改配置：开关（自动召回 / 自动捕获 / 自动建图）、
+服务地址、数据集名、检索方式、召回条数、注入字数上限、召回超时、建图冷却。
+
+- 客户端半部走 `settings.section` 插槽（`client.js`，`__ModuleLoader__` 懒 CJS，**无需构建**）
+- 读写走宿主路由：`GET /cognee-memory/config`、`POST /cognee-memory/config`
+- 保存后写入 `~/.dsh/cognee-memory.json`，**即时生效，不需要重启 DSH**（宿主钩子每次读最新 settings）
+- 优先级：设置页写入 > bundle 里的 `cordis.patch.yml`
+
 ## 配置
 
 ```yaml
