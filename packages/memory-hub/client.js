@@ -550,6 +550,9 @@ window.__ModuleLoader__.load({
 
     /* ================= 面板页 ================= */
 
+    /** PanelPage 挂载期标记：本次挂载只 fire-and-forget 一次全量深检（防 StrictMode/重渲染重复触发）。 */
+    let mountCheckFired = false
+
     /**
      * PanelPage：挂载期间 3s 轮询 /status/detail（React useEffect 清理定时器与
      * visibilitychange 监听）；轮询失败静默置 offline（灰点），不弹错误。
@@ -564,6 +567,19 @@ window.__ModuleLoader__.load({
       const refresh = useCallback(async () => {
         const r = await fetchHub(true)
         if (r) { setSnap(r.snapshot); setOffline(false) } else { setOffline(true) }
+      }, [])
+
+      // 挂载即 fire-and-forget 一次全量深检（spec §7：打开面板时深检）：
+      // 不 await 阻塞渲染；探针幂等只读，卸载后无需取消；每挂载周期只发一次，
+      // 切走再切回（重新挂载）会再触发一次 → 每次打开面板都拿到新鲜数据。
+      useEffect(() => {
+        if (mountCheckFired) return
+        mountCheckFired = true
+        fetch(`${API_BASE}/check`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }).catch(() => { /* 失败由轮询状态点反映，不打扰 */ })
       }, [])
 
       // 3s 轮询 + visibilitychange→visible 立即刷新；卸载时全部清理。
