@@ -305,6 +305,9 @@ window.__ModuleLoader__.load({
       return () => {
         stopped = true
         timers.forEach(clearTimeout)
+        // scheduleGuard 的 60ms 挂起 timer 也要清：否则禁用清理（删变量/探针）后
+        // 它仍会触发 applyGuardVars() 重新 setProperty 并重建探针节点 → 变量泄漏。
+        if (guardTimer != null) { clearTimeout(guardTimer); guardTimer = null }
         off?.()
         for (const k of Array.from(guardSetVars)) document.documentElement?.style?.removeProperty(k)
         guardSetVars.clear()
@@ -532,7 +535,10 @@ window.__ModuleLoader__.load({
         try {
           const r = await call('POST', '/check', { provider: id })
           if (r.ok) setSnap((s) => ({ ...(s ?? {}), providers: { ...(s?.providers ?? {}), ...(r.value?.providers ?? {}) } }))
-        } catch { /* 静默：状态点由轮询反映 */ }
+          else notify(t('checkFailed')) // 手动体检失败要给可见反馈（HTTP 500 等）
+        } catch {
+          notify(t('checkFailed')) // 网络异常同理；状态点由轮询反映
+        }
         setChecking((c) => ({ ...c, [id]: false }))
         refresh()
       }
