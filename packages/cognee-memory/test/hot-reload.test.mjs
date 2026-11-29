@@ -152,3 +152,29 @@ test('④ dispose 后改文件不再触发重载', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('⑤ 启动异步加载与 watch reload 竞态：apply(内容A) → 立即改写 B → 最终为 B 不回退', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cognee-race-test-'))
+  const settingsFile = join(dir, 'cognee-memory.json')
+  const credentialFile = join(dir, 'cognee-api-key')
+  let ctx = null
+  try {
+    // 预置内容 A，让启动异步加载（readSettingsFile）读到的 stored = A
+    await writeFile(settingsFile, JSON.stringify({ baseUrl: 'http://race-a:1' }), 'utf8')
+    ctx = createMockCtx()
+    const current = { settings: null, client: null }
+    apply(ctx, {
+      settingsFile,
+      credentialFile,
+      hotReloadDebounceMs: 10,
+      onSettingsApplied: (s, c) => { current.settings = s; current.client = c },
+    })
+    // apply 返回后立即改写为 B（可能早于/晚于启动异步读取落地，覆盖两种交错）
+    await writeFile(settingsFile, JSON.stringify({ baseUrl: 'http://race-b:2' }), 'utf8')
+    await tick(300) // 等防抖 + 启动异步加载都落地
+    assert.equal(current.settings.baseUrl, 'http://race-b:2', '最终不得被 stale stored 回退成 A')
+  } finally {
+    if (ctx) for (const dispose of ctx._effects) dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

@@ -470,17 +470,14 @@ export function apply(ctx, config = {}) {
     debounceTimers.clear()
   })
 
-  // 启动时把落盘的覆盖项读进来（异步，不阻塞 apply）。
+  // 启动时把落盘的覆盖项读进来（异步，不阻塞 apply）。注意与 watch 热重载的竞态：
+  // apply 时刻读到的 stored 可能已经过期（.then 落地前文件已被外部改写/watch 已应用），
+  // 因此 .then 里不直接用 stale stored 覆盖，而是复用 reloadSettings()：
+  // 它同步重读文件现状并做 hash 比较——watch 已应用的相同内容直接 no-op，绝不回退。
   void readSettingsFile(settingsFile)
     .then((stored) => {
       if (!stored || Object.keys(stored).length === 0) return
-      try { lastSettingsRaw = readFileSync(settingsFile, 'utf8') } catch { /* 罕见竞态：留给下次 watch */ }
-      settings = normalizeSettings({ ...config, ...stored })
-      client = createCogneeClient({ ...settings, credentialFile })
-      if (onSettingsApplied) {
-        try { onSettingsApplied(settings, client) } catch { /* 测试探针异常不影响主流程 */ }
-      }
-      log('info', 'cognee-memory: 已加载设置文件 %s', settingsFile)
+      reloadSettings()
     })
     .catch(() => {})
 
@@ -717,7 +714,7 @@ export function apply(ctx, config = {}) {
             if (method === 'POST' && (path === '/config' || path === '/save')) {
               const body = await readJsonBody(req)
               settings = normalizeSettings({ ...settings, ...body })
-              client = createCogneeClient(settings)
+              client = createCogneeClient({ ...settings, credentialFile })
               await writeSettingsFile(settings, settingsFile)
               sendJson(res, 200, { ok: true, ...(await state()) })
               return
