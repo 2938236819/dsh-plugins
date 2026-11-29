@@ -114,8 +114,12 @@ function setup({ tier = 'standard', enabled = true, providers = ['cognee'] } = {
 
 function deferred() {
   let resolve
-  const promise = new Promise((r) => (resolve = r))
-  return { promise, resolve }
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 /** 给 state.markProbe 装计数 spy。 */
@@ -174,6 +178,74 @@ test('fix: 在途复测落地于 stop 之后 → markProbe 未被调用、无新
 
   assert.equal(mark.calls, 0, 'stop 后复测落地不得调用 state.markProbe')
   assert.equal(env.timers.pending().length, 0, '不得有新定时器残留')
+})
+
+test('fix(残余): 在途探针【成功】落地于 stop 之后 → markProbe 未被调用', async () => {
+  const env = setup({ tier: 'standard' })
+  const mark = spyMarkProbe(env.state)
+  env.scheduler.start()
+
+  const gate = deferred()
+  env.outcomes.light = () => gate.promise // 探针挂起
+  await env.timers.fire(
+    env.timers
+      .pendingIntervals()
+      .find((t) => t.ms === TIER_INTERVALS_MIN.standard.light * 60_000),
+  )
+  env.scheduler.stop() // 成功结论落地于 stop 之后
+  gate.resolve(result(true, 'ok', 'L1'))
+  await drain()
+
+  assert.equal(mark.calls, 0, 'stop 后在途成功探针不得调用 state.markProbe（幽灵 recover）')
+  assert.equal(env.timers.pending().length, 0)
+})
+
+test('fix(残余): 复测回调已开始（过守卫）后 stop → post-await 守卫丢弃结论', async () => {
+  const env = setup({ tier: 'standard' })
+  const mark = spyMarkProbe(env.state)
+  env.scheduler.start()
+
+  env.outcomes.light = () => result(false, 'unreachable', 'L1', 'down')
+  await env.scheduler.probeNow('cognee', { tier: 'light' })
+  const timeouts = env.timers.pendingTimeouts()
+  assert.equal(timeouts.length, 1)
+
+  const gate = deferred()
+  env.outcomes.light = () => gate.promise // 复测挂起
+  timeouts[0].cancelled = true // 单次语义：即出队（直调 fn 绕过 fire 的出队）
+  const cbDone = timeouts[0].fn() // 先触发：代际守卫放行、runProbe 已在途
+  assert.equal(env.probeCounts.light, 2, '复测探针应真实发起（证明守卫未被提前 return）')
+  env.scheduler.stop() // 复测在途期间 stop
+  gate.resolve(result(true, 'ok', 'L1'))
+  await cbDone
+  await drain()
+
+  assert.equal(mark.calls, 0, 'post-await 守卫应丢弃 stop 期间落地的复测结论')
+  assert.equal(env.timers.pending().length, 0)
+})
+
+test('fix(残余): 复测探针 reject 落地于 stop 之后 → catch 守卫丢弃兜底失败结论', async () => {
+  const env = setup({ tier: 'standard' })
+  const mark = spyMarkProbe(env.state)
+  env.scheduler.start()
+
+  env.outcomes.light = () => result(false, 'unreachable', 'L1', 'down')
+  await env.scheduler.probeNow('cognee', { tier: 'light' })
+  const timeouts = env.timers.pendingTimeouts()
+  assert.equal(timeouts.length, 1)
+
+  const gate = deferred()
+  env.outcomes.light = () => gate.promise
+  const cbDone = timeouts[0].fn() // 触发复测（探针在途；单次语义：即出队）
+  timeouts[0].cancelled = true // 直调 fn 绕过 fire 的出队，这里补齐单次语义
+  env.scheduler.stop()
+  gate.promise.catch(() => {}) // 防 unhandled rejection
+  gate.reject(new Error('probe blew up'))
+  await cbDone.catch(() => {})
+  await drain()
+
+  assert.equal(mark.calls, 0, 'catch 兜底路径同样不得在 stop 后写 state')
+  assert.equal(env.timers.pending().length, 0)
 })
 
 /* ================= 场景 1：频率档 interval ================= */

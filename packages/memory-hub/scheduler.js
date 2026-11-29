@@ -130,7 +130,7 @@ export function createScheduler({
 
   /**
    * 失败 ⇒ 注册复测；复测落地 ⇒ confirm。同 key 防抖。
-   * 注册时检查 started，回调捕获注册时代际——stop 后落地即丢弃。
+   * 注册与回调各处均以代际 token 校验——stop（代际递增）后落地的结论一律丢弃。
    */
   function scheduleRecheck(providerId, layerId, failure, failedAt, recheckTier, probeGen) {
     if (probeGen !== generation) return // 该失败来自上一代（stop 前）的在途探针：不得注册复测
@@ -179,7 +179,7 @@ export function createScheduler({
         probed = result(false, 'unreachable', layerId, 'probe threw')
       }
       if (probed.ok) {
-        confirm(providerId, probed, at)
+        if (gen === generation) confirm(providerId, probed, at)
       } else {
         scheduleRecheck(providerId, layerId, probed, at, tier, gen)
       }
