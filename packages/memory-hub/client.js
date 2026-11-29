@@ -580,6 +580,8 @@ window.__ModuleLoader__.load({
           headers: { 'content-type': 'application/json' },
           body: '{}',
         }).catch(() => { /* 失败由轮询状态点反映，不打扰 */ })
+        // 卸载复位：使重新挂载（切走再切回）能再次深检，兑现"每次打开面板都拿新鲜数据"。
+        return () => { mountCheckFired = false }
       }, [])
 
       // 3s 轮询 + visibilitychange→visible 立即刷新；卸载时全部清理。
