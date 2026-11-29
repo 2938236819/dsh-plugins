@@ -706,3 +706,31 @@ test('markL3：L3 结果进观测日志（event l3, layer L3），state.json 持
     assert.equal(info.layers.L3.code, 'confirmed', '重启后 L3 层可恢复')
   })
 })
+
+test('markL3：server 失败×2（L1/L2 healthy）⇒ degraded 非 down，streak 不变', () => {
+  const state = createHealthState()
+  const serverFail = { ok: false, code: 'server', layer: 'L3', detail: 'http 500，信封无效' }
+  state.markL3('cognee', serverFail)
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded')
+  state.markL3('cognee', serverFail)
+  const info = state.getStatus().providers.cognee
+  assert.equal(info.status, 'degraded', '服务故障类失败不得以写入丢失语义判 down')
+  assert.match(info.lastError, /L3 回读失败/)
+  // streak 未被推进：紧接着一次 miss 仍只 degraded
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded', 'streak=1（非 3）⇒ degraded')
+})
+
+test('markL3：miss → server（streak 跨越其它失败仍累计）→ miss ⇒ down', () => {
+  const state = createHealthState()
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded')
+  state.markL3('cognee', { ok: false, code: 'unreachable', layer: 'L3', detail: 'connect ECONNREFUSED' })
+  const mid = state.getStatus().providers.cognee
+  assert.equal(mid.status, 'degraded', 'server 段仍 degraded')
+  assert.match(mid.lastError, /L3 回读失败/, 'lastError 保留服务故障原文语义')
+  state.markL3('cognee', l3Miss())
+  const info = state.getStatus().providers.cognee
+  assert.equal(info.status, 'down', 'streak 只数 miss：1(miss)+1(server 不计)+1(miss)=2 ⇒ down')
+  assert.match(info.lastError, /L3 连续未检索到/)
+})
