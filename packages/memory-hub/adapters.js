@@ -8,8 +8,10 @@
  *   body {query:'memory-hub ping', searchType:'CHUNKS', datasets:[datasetName], onlyContext:true, topK:1}
  *   头 x-api-key → 200=ok；404 且 detail 含 NoDataError / No searchable memory = ok(code no-data)；
  *   401=清凭据缓存重读文件重试一次，仍 401=auth；其余同上分类。
- * - tdai probeLight/probeMedium（同一 POST、不同超时）：POST {baseUrl}/memory-bridge/v3/atomic/search
- *   头 x-tdai-service-id + x-conversation-id，body {query:'cognee', limit:1}
+ * - tdai probeLight：GET {baseUrl}/health（proxy 免身份端点）→ 2xx=ok；拒连=unreachable；abort=timeout；其它=server。
+ * - tdai probeMedium：POST {baseUrl}/memory-bridge/v3/atomic/search
+ *   头 x-tdai-service-id + x-conversation-id（取 conversationId getter，无活跃会话身份 ⇒
+ *   no-session，不发请求），body {query:'cognee', limit:1}
  *   → 信封 code===0=ok；code!==0=server(detail=message)；拒连=unreachable；abort=timeout。
  * - readCogneeConnection：settingsFile JSON.parse 抛错 → 回 {}（用默认值），不抛出；
  *   apiKey 顺序 opts.apiKey > env > 凭据文件。
@@ -213,35 +215,77 @@ export function createCogneeAdapter(opts = {}) {
 /**
  * 创建 tdai 适配器 → { id:'tdai', probeLight, probeMedium }。
  * opts（均可选）：baseUrl（默认 http://localhost:8096，绝不写容器 IP）/
- * serviceId（默认 default）/ conversationId（默认 memory-hub-probe）/
+ * serviceId（默认 default）/ conversationId（string 或 getter `() => string|null`；
+ * string 向后兼容，getter 返回空/null 表示暂无活跃会话身份）/
  * lightTimeoutMs / mediumTimeoutMs。
+ *
+ * 判定（Ruling：spec §6.2 固定探针 id 策略作废）：
+ * - L1：GET {baseUrl}/health（proxy 免身份端点）。2xx=ok；拒连=unreachable；超时=timeout；其它=server。
+ * - L2：POST search，先取会话身份：无 ⇒ no-session（不发请求）；有 ⇒ x-conversation-id 发请求，信封判定不变。
  */
 export function createTdaiAdapter(opts = {}) {
   const baseUrl = trimTrailingSlash(opts.baseUrl || DEFAULT_TDAI_BASE_URL)
   const serviceId = opts.serviceId || DEFAULT_TDAI_SERVICE_ID
-  const conversationId = opts.conversationId || PROBE_CONVERSATION_ID
+  const conversationIdSpec =
+    opts.conversationId === undefined ? PROBE_CONVERSATION_ID : opts.conversationId
+  /** string 兼容 + getter；空值归一为 null（= 暂无活跃会话身份）。 */
+  function currentConversationId() {
+    const value = typeof conversationIdSpec === 'function' ? conversationIdSpec() : conversationIdSpec
+    const text = typeof value === 'string' ? value.trim() : ''
+    return text || null
+  }
   const lightTimeoutMs = opts.lightTimeoutMs ?? PROBE_TIMEOUTS.light
   const mediumTimeoutMs = opts.mediumTimeoutMs ?? PROBE_TIMEOUTS.medium
 
-  async function probe(timeoutMs, layer) {
+  /** L1：GET {baseUrl}/health——免身份端点，服务存活与「无会话身份」从此可区分。 */
+  async function probeLight() {
     const startedAt = Date.now()
     let res
     try {
-      res = await fetchWithTimeout(
-        `${baseUrl}/memory-bridge/v3/atomic/search`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-tdai-service-id': serviceId,
-            'x-conversation-id': conversationId,
-          },
-          body: JSON.stringify({ query: 'cognee', limit: 1 }),
-        },
-        timeoutMs,
-      )
+      res = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, lightTimeoutMs)
     } catch (error) {
-      return probeResult(classifyFailure(error), layer, error?.message ?? String(error), startedAt)
+      return probeResult(classifyFailure(error), 'L1', error?.message ?? String(error), startedAt)
+    }
+    if (res.ok) return probeResult('ok', 'L1', `health ${res.status}`, startedAt)
+    return probeResult('server', 'L1', `health ${res.status}`, startedAt)
+  }
+
+  /** 单次 search 请求（调用方保证 conversationId 非空）。 */
+  function searchOnce(conversationId, timeoutMs) {
+    return fetchWithTimeout(
+      `${baseUrl}/memory-bridge/v3/atomic/search`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-tdai-service-id': serviceId,
+          'x-conversation-id': conversationId,
+        },
+        body: JSON.stringify({ query: 'cognee', limit: 1 }),
+      },
+      timeoutMs,
+    )
+  }
+
+  async function probeMedium() {
+    const startedAt = Date.now()
+
+    // 先取活跃会话身份；取不到时不发请求（发了也只会被 proxy 以 401 拒绝）。
+    const conversationId = currentConversationId()
+    if (!conversationId) {
+      return probeResult(
+        'no-session',
+        'L2',
+        '暂无活跃会话身份，打开任一会话后自动恢复',
+        startedAt,
+      )
+    }
+
+    let res
+    try {
+      res = await searchOnce(conversationId, mediumTimeoutMs)
+    } catch (error) {
+      return probeResult(classifyFailure(error), 'L2', error?.message ?? String(error), startedAt)
     }
 
     let envelope = null
@@ -251,15 +295,15 @@ export function createTdaiAdapter(opts = {}) {
       envelope = null
     }
     if (!envelope || typeof envelope.code !== 'number') {
-      return probeResult('server', layer, `http ${res.status}，信封无效`, startedAt)
+      return probeResult('server', 'L2', `http ${res.status}，信封无效`, startedAt)
     }
-    if (envelope.code === 0) return probeResult('ok', layer, envelope.message ?? 'code=0', startedAt)
-    return probeResult('server', layer, envelope.message ?? `code=${envelope.code}`, startedAt)
+    if (envelope.code === 0) return probeResult('ok', 'L2', envelope.message ?? 'code=0', startedAt)
+    return probeResult('server', 'L2', envelope.message ?? `code=${envelope.code}`, startedAt)
   }
 
   return {
     id: 'tdai',
-    probeLight: () => probe(lightTimeoutMs, 'L1'),
-    probeMedium: () => probe(mediumTimeoutMs, 'L2'),
+    probeLight,
+    probeMedium,
   }
 }

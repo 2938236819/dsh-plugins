@@ -38,6 +38,12 @@ import { createScheduler, TIER_INTERVALS_MIN } from './scheduler.js'
 export const name = 'memory-hub'
 export const inject = ['tools', 'webServer']
 
+/**
+ * 当前活跃会话 id（session/event 钩子记录，任意事件类型都刷新）。
+ * tdai L2 探针经 getter 实时读取——模块级变量，热更新/retarget 不会把旧值固化进闭包。
+ */
+let activeSessionId = null
+
 const TIERS = Object.keys(TIER_INTERVALS_MIN)
 
 /** 工具输出统一按纯文本回给模型。 */
@@ -132,7 +138,7 @@ export function apply(ctx, config = {}, options = {}) {
   const makeScheduler =
     typeof options?.schedulerFactory === 'function'
       ? options.schedulerFactory
-      : (deps) => createScheduler(deps)
+      : (deps) => createScheduler({ ...deps, recheckDelayMs: options?.recheckDelayMs })
 
   /* ---- 状态机：显式传文件路径，具备重启恢复与观测日志（纯内存态是留给测试的降级形态） ---- */
   const state = createHealthState({
@@ -166,16 +172,18 @@ export function apply(ctx, config = {}, options = {}) {
   }
 
   function createTdaiProxyAdapter() {
+    const conversationIdGetter = () => activeSessionId
     let target = createTdaiAdapter({
-      baseUrl: undefined, // 占位，由 retarget 立即覆盖
+      conversationId: conversationIdGetter, // 占位，由 retarget 立即覆盖
       serviceId: undefined,
-      conversationId: undefined,
+      baseUrl: undefined,
     })
     function retarget(tdaiConfig) {
       target = createTdaiAdapter({
         baseUrl: tdaiConfig.baseUrl,
         serviceId: tdaiConfig.serviceId,
-        conversationId: tdaiConfig.conversationId,
+        // getter 每次探针实时读模块级 activeSessionId，retarget 重建也不会固化旧值。
+        conversationId: conversationIdGetter,
       })
     }
     return {
@@ -242,6 +250,10 @@ export function apply(ctx, config = {}, options = {}) {
 
   ctx.on('session/event', (session, event) => {
     try {
+      // 任意事件类型都刷新活跃会话 id（tdai L2 探针身份来源），容错包裹已有。
+      const sessionId = session?.id ?? session?.sessionId
+      if (sessionId) activeSessionId = String(sessionId)
+
       if (event?.type !== 'turn/start') return
       void (async () => {
         try {
@@ -282,6 +294,9 @@ export function apply(ctx, config = {}, options = {}) {
     function formatProvider(id, info) {
       const lines = [`【${id}】状态: ${info.status}；最近检查: ${formatTime(info.lastCheckAt)}；最近正常: ${formatTime(info.lastOkAt)}`]
       lines.push(`  ${layerLine(info.layers?.L1, 'L1 轻探')} / ${layerLine(info.layers?.L2, 'L2 中探')}`)
+      if (info.layers?.L2?.code === 'no-session' || info.layers?.L1?.code === 'no-session') {
+        lines.push('  暂无活跃会话身份，打开任一会话后自动恢复')
+      }
       if (info.lastError) lines.push(`  最近错误: ${info.lastError}`)
       return lines.join('\n')
     }

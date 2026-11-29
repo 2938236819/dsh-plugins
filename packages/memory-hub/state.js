@@ -241,12 +241,20 @@ export function createHealthState(opts = {}) {
     }
   }
 
-  /** M1 判定：L1/L2 任一 ok === false ⇒ down，否则 healthy（degraded 只由 markDegraded 置）。 */
+  /**
+   * M1 判定：
+   * - L1/L2 任一层 ok === false 且 code !== 'no-session' ⇒ down；
+   * - 某层 code === 'no-session'（未验证，如 tdai 无活跃会话身份）不判 down，⇒ degraded；
+   * - 其余 ⇒ healthy（markDegraded 仍可直接置 degraded）。
+   */
   function deriveStatus(record) {
+    let unverified = false
     for (const layerId of JUDGED_LAYERS) {
-      if (record.layers[layerId].ok === false) return 'down'
+      const layer = record.layers[layerId]
+      if (layer.ok === false && layer.code !== 'no-session') return 'down'
+      if (layer.code === 'no-session') unverified = true
     }
-    return 'healthy'
+    return unverified ? 'degraded' : 'healthy'
   }
 
   /* ---- 迁移 ---- */

@@ -302,6 +302,53 @@ test('POST /check：逐个深检后返回轻量状态', async () => {
   assert.equal(scheduler.probeCount, 3)
 })
 
+// 注意：该用例必须在「启动时 tdai adapter 吃到 config.json 覆盖层」之前跑——
+// 那条用例会经钩子设置模块级 activeSessionId，本用例依赖「从未有活跃会话」的前提。
+
+test('无活跃会话：tdai L2 no-session 不发请求，L1 health 照发且状态 degraded', async () => {
+  const mock = await startMockServer((req, res, h) => {
+    h.sendJson(res, 200, { code: 0, data: [] })
+  })
+  const effectsToDispose = []
+  try {
+    const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+    const ctx = createMockCtx()
+    installStubs(ctx)
+    // bundle config 直接给自定义 tdai baseUrl（避免探针打到默认 8096 端口）。
+    apply(ctx, { providers: { tdai: { baseUrl: mock.url } } }, {
+      stateFile: join(dir, 'state.json'),
+      eventsFile: join(dir, 'events.jsonl'),
+      configFile: join(dir, 'config.json'),
+      readConnection: async () => ({ baseUrl: 'http://localhost:8000', datasetName: 'dsh', apiKey: '' }),
+      recheckDelayMs: 20, // 缩短复测延迟：首次 no-session 失败要等复测确认才写 state
+    })
+    effectsToDispose.push(...ctx._effects)
+
+    const route = ctx._routes[0]
+    const res = await request(route, 'POST', '/check', { provider: 'tdai' })
+    assert.equal(res.status, 200)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    assert.equal(mock.requests.length, 1, '只有 L1 health 发请求，L2 无身份不发（含复测也不发）')
+    assert.equal(mock.requests[0].url, '/health')
+
+    // 首轮 no-session 失败按调度器语义「未确认」，等复测（20ms）确认后才落 state。
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const detail = await request(route, 'GET', '/status/detail')
+    const info = detail.json().providers.tdai
+    assert.equal(info.status, 'degraded', 'no-session ⇒ degraded 而非 down')
+    assert.equal(info.layers.L2.code, 'no-session')
+
+    // 工具报告对 no-session 给一句人话
+    const tool = ctx._tools.find((t) => t.name === 'memory_health_report')
+    const report = await tool.execute({})
+    assert.ok(report.includes('暂无活跃会话身份，打开任一会话后自动恢复'))
+  } finally {
+    for (const dispose of effectsToDispose) dispose()
+    await mock.close()
+  }
+})
+
 test('启动时 tdai adapter 吃到 config.json 覆盖层：探针打自定义 baseUrl 而非 bundle 默认', async () => {
   // 自定义 tdai 地址：一个真实监听的 mock 服务（可捕获请求）。
   const mock = await startMockServer((req, res, h) => {
@@ -329,25 +376,33 @@ test('启动时 tdai adapter 吃到 config.json 覆盖层：探针打自定义 b
       readConnection: async () => ({ baseUrl: 'http://localhost:8000', datasetName: 'dsh', apiKey: 'k'.repeat(24) }),
     })
     effectsToDispose.push(...ctx._effects)
+
+    // 记录活跃会话 id（钩子任意事件类型都记），L2 才会带身份发请求。
+    await ctx.emit('session/event', { id: 'sess-e2e' }, { type: 'user/message' })
+
     const route = ctx._routes[0]
     const res = await request(route, 'POST', '/check', { provider: 'tdai' })
     assert.equal(res.status, 200)
     await new Promise((resolve) => setTimeout(resolve, 100))
 
-    // deep = L1 + L2 顺序跑，两发都应落在自定义地址。
+    // deep = L1(GET /health) + L2(POST search)，两发都应落在自定义地址。
     // mock-server 记录的 req.url 是路径；「mock 收到请求」本身就证明 baseUrl 是自定义地址
     // （bundle 默认 localhost:8096 上没有监听者，打默认地址的话 mock.requests 为空）。
     assert.equal(mock.requests.length, 2, 'tdai deep 探针应发出 L1+L2 两次')
-    for (const hit of mock.requests) {
-      assert.equal(hit.url, '/memory-bridge/v3/atomic/search')
-      assert.equal(hit.headers['x-tdai-service-id'], 'svc-x', 'serviceId 覆盖层同样生效')
-    }
+    const [l1, l2] = mock.requests
+    assert.equal(l1.method, 'GET')
+    assert.equal(l1.url, '/health')
+    assert.equal(l2.method, 'POST')
+    assert.equal(l2.url, '/memory-bridge/v3/atomic/search')
+    assert.equal(l2.headers['x-tdai-service-id'], 'svc-x', 'serviceId 覆盖层同样生效')
+    assert.equal(l2.headers['x-conversation-id'], 'sess-e2e', 'L2 带钩子记录的活跃会话身份')
   } finally {
     // 卸载调度器（清真实 interval）并关 mock，事件循环才能退出；断言失败也要清理。
     for (const dispose of effectsToDispose) dispose()
     await mock.close()
   }
 })
+
 
 /* ---------------- 工具 ---------------- */
 

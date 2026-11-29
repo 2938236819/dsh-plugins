@@ -297,14 +297,14 @@ function tdaiOpts(baseUrl, extra = {}) {
   return { baseUrl, serviceId: 'svc-a', conversationId: 'conv-9', ...extra }
 }
 
-test('tdai: 信封 code===0 → ok，头与 body 照判定表', async () => {
+test('tdai L2: 信封 code===0 → ok，头与 body 照判定表（string conversationId 兼容）', async () => {
   const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, message: 'ok', data: {} }))
   try {
     const adapter = createTdaiAdapter(tdaiOpts(srv.url))
-    const r = await adapter.probeLight()
+    const r = await adapter.probeMedium()
     assert.equal(r.code, 'ok')
     assert.equal(r.ok, true)
-    assert.equal(r.layer, 'L1')
+    assert.equal(r.layer, 'L2')
     const req0 = srv.requests[0]
     assert.equal(req0.method, 'POST')
     assert.equal(req0.url, '/memory-bridge/v3/atomic/search')
@@ -316,10 +316,68 @@ test('tdai: 信封 code===0 → ok，头与 body 照判定表', async () => {
   }
 })
 
-test('tdai: code!==0 → server(detail=message)', async () => {
-  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 5, message: 'bridge busy' }))
+test('tdai L1: GET {baseUrl}/health（免身份端点），2xx=ok', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { ok: true }))
   try {
     const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeLight()
+    assert.equal(r.code, 'ok')
+    assert.equal(r.ok, true)
+    assert.equal(r.layer, 'L1')
+    const req0 = srv.requests[0]
+    assert.equal(req0.method, 'GET')
+    assert.equal(req0.url, '/health')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai L1: health 非 2xx → server', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 503, { ok: false }))
+  try {
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeLight()
+    assert.equal(r.code, 'server')
+    assert.equal(r.ok, false)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai L2: getter 返回 null → no-session，不发任何请求', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, data: {} }))
+  try {
+    let id = null
+    const adapter = createTdaiAdapter(tdaiOpts(srv.url, { conversationId: () => id }))
+    const r = await adapter.probeMedium()
+    assert.equal(r.code, 'no-session')
+    assert.equal(r.ok, false)
+    assert.equal(r.layer, 'L2')
+    assert.ok(r.detail.includes('暂无活跃会话身份'))
+    assert.equal(srv.requests.length, 0, 'no-session 不得发请求')
+    // 身份出现后同实例恢复发请求
+    id = 'conv-live'
+    const r2 = await adapter.probeMedium()
+    assert.equal(r2.code, 'ok')
+    assert.equal(srv.requests[0].headers['x-conversation-id'], 'conv-live')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai L2: getter 空串/空白 → 同样 no-session', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, data: {} }))
+  try {
+    const r = await createTdaiAdapter(tdaiOpts(srv.url, { conversationId: () => '   ' })).probeMedium()
+    assert.equal(r.code, 'no-session')
+    assert.equal(srv.requests.length, 0)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai L2: code!==0 → server(detail=message)', async () => {
+  const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 5, message: 'bridge busy' }))
+  try {
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeMedium()
     assert.equal(r.code, 'server')
     assert.equal(r.ok, false)
     assert.ok(r.detail.includes('bridge busy'))
@@ -361,7 +419,7 @@ test('探针整体不抛出：HTTP 200 但坏 JSON → server 分类', async () 
     res.end('{broken')
   })
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeLight()
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).probeMedium()
     assert.equal(r.code, 'server')
     assert.equal(r.ok, false)
   } finally {

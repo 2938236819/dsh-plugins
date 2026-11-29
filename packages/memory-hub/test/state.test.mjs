@@ -524,3 +524,66 @@ test('snapshot 形状：getStatus() 全量 + events', () => {
   assert.ok(Array.isArray(snapshot.events))
   assert.ok(snapshot.events.length > 0)
 })
+
+/* ================= no-session（未验证）判定（Ruling：spec §6.2 策略作废） ================= */
+
+function probeNoSession(layer, extra = {}) {
+  return {
+    ok: false,
+    code: 'no-session',
+    layer,
+    detail: '暂无活跃会话身份，打开任一会话后自动恢复',
+    latencyMs: 1,
+    ...extra,
+  }
+}
+
+test('no-session：L2 no-session ⇒ degraded（不是 down），lastError 保留说明', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    const { seen } = collectTransitions(state)
+    state.markProbe('tdai', probeOk('L1'), 1000)
+    state.markProbe('tdai', probeNoSession('L2'), 2000)
+    const info = state.getStatus().providers.tdai
+    assert.equal(info.status, 'degraded')
+    assert.ok(info.lastError && info.lastError.includes('暂无活跃会话身份'))
+    assert.equal(info.layers.L2.code, 'no-session')
+    assert.equal(seen.at(-1).to, 'degraded')
+    assert.equal(seen.at(-1).from, 'healthy')
+    await state.saveState()
+  })
+})
+
+test('no-session：全部层都 no-session ⇒ degraded；聚合与 down 的 provider 共存 ⇒ aggregate down', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    state.markProbe('tdai', probeNoSession('L1'), 1000)
+    state.markProbe('tdai', probeNoSession('L2'), 1100)
+    assert.equal(state.getStatus().providers.tdai.status, 'degraded')
+    state.markProbe('cognee', probeFail('L1', { code: 'unreachable' }), 1200)
+    const status = state.getStatus()
+    assert.equal(status.providers.tdai.status, 'degraded')
+    assert.equal(status.providers.cognee.status, 'down')
+    assert.equal(status.aggregate, 'down', '任一 provider down ⇒ 聚合 down')
+    await state.saveState()
+  })
+})
+
+test('no-session 恢复：同层成功 ⇒ healthy，且发 degraded → healthy 迁移事件', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    const { seen } = collectTransitions(state)
+    state.markProbe('tdai', probeOk('L1'), 1000)
+    state.markProbe('tdai', probeNoSession('L2'), 1100)
+    assert.equal(state.getStatus().providers.tdai.status, 'degraded')
+    state.markProbe('tdai', probeOk('L2'), 2000)
+    const info = state.getStatus().providers.tdai
+    assert.equal(info.status, 'healthy')
+    assert.equal(info.lastError, null)
+    const last = seen.at(-1)
+    assert.equal(last.from, 'degraded')
+    assert.equal(last.to, 'healthy')
+    assert.equal(last.providerId, 'tdai')
+    await state.saveState() // 等挂起的异步写盘完成，避免 finally 里 rmdir 撞非空目录
+  })
+})
