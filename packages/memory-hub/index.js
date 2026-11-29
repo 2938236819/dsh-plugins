@@ -1,20 +1,445 @@
 /**
- * @wfm-cn/dsh-memory-hub —— 宿主半部（M1 骨架）。
+ * @wfm-cn/dsh-memory-hub —— 宿主半部（M1 观测版，Task 5 宿主接线）。
  *
- * 最终形态（M1 观测版，见 docs/superpowers/specs/2026-11-29-memory-hub-design.md）：
- *   1. 适配器注册表 —— cognee / tdai 各一个只读探针（L1 轻探 / L2 中探）；
- *   2. 状态机 —— 由 L1+L2 判定 healthy / degraded / down，只在状态迁移时发 toast；
- *   3. 定时调度器 —— 按 providers.*.tier 跑心跳（默认 standard：轻 10 分钟、中 30 分钟）；
- *   4. webServer 路由 —— `/memory-hub/status` 等给面板轮询；
- *   5. `memory_health_report` 工具 —— 把当前分层健康状态交给模型。
+ * 串联 Task 2/3/4 的三个模块：
+ *   - adapters.js：cognee / tdai 只读探针（cognee 连接参数每次探针前重读文件，支持 key 轮换）；
+ *   - state.js：健康状态机（显式传 DEFAULT_STATE_FILE / DEFAULT_EVENTS_FILE，
+ *     具备重启恢复与观测日志落盘；markProbe 内部自动记 probe 行，宿主不再 appendEvent）；
+ *   - scheduler.js：hub 级单例调度器（apply 只创建一次，配置热更新时对同一实例
+ *     stop → 换 hubConfig/adapters → start，跨会话节流去重依赖单例）。
  *
- * 本任务（Task 1）只留骨架：先把包骨架与最小面板装进 DSH，验证侧栏 / 主面板注册链路，
- * 因此 apply 里刻意不做任何注册、不起定时器、不发网络请求（零副作用）。
+ * 接线面：
+ *   - 配置三层合并：bundle config（apply 的 config 参数）< ~/.dsh/memory-hub/config.json
+ *     （设置页落盘）→ normalizeHubConfig 归一化；
+ *   - 路由（webServer prefix /memory-hub）：/status、/status/detail、/check、/config（GET/POST）；
+ *   - 工具 memory_health_report：把分层健康状态以纯文本交给模型；
+ *   - 钩子 session/event：turn/start ⇒ maybeSessionProbe()，整体 try/catch，绝不阻塞对话。
  */
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import {
+  createCogneeAdapter,
+  createTdaiAdapter,
+  readCogneeConnection,
+  DEFAULT_TDAI_BASE_URL,
+  DEFAULT_TDAI_SERVICE_ID,
+  PROBE_CONVERSATION_ID,
+} from './adapters.js'
+import {
+  createHealthState,
+  DEFAULT_STATE_DIR,
+  DEFAULT_STATE_FILE,
+  DEFAULT_EVENTS_FILE,
+} from './state.js'
+import { createScheduler, TIER_INTERVALS_MIN } from './scheduler.js'
 
 export const name = 'memory-hub'
+export const inject = ['tools', 'webServer']
 
-export function apply(ctx, config = {}) {
-  // Task 5 在此接线：适配器注册表 + 状态机 + 调度器 + webServer 路由 + memory_health_report。
-  // 现在留空，避免在注册链路验证前引入任何副作用。
+const TIERS = Object.keys(TIER_INTERVALS_MIN)
+
+/** 工具输出统一按纯文本回给模型。 */
+const TEXT_OUTPUT = {
+  schema: { type: 'string' },
+  render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : String(value ?? '') }],
+}
+
+/* ================= 配置归一化 ================= */
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function firstNonEmptyString(value, fallback) {
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  return fallback
+}
+
+/**
+ * hubConfig 归一化：非法值一律回默认。
+ * shape: { providers: { cognee: {enabled,tier}, tdai: {enabled,tier,baseUrl,serviceId,conversationId} } }
+ */
+export function normalizeHubConfig(input) {
+  const src = isPlainObject(input) ? input : {}
+  const providers = isPlainObject(src.providers) ? src.providers : {}
+  const cognee = isPlainObject(providers.cognee) ? providers.cognee : {}
+  const tdai = isPlainObject(providers.tdai) ? providers.tdai : {}
+  return {
+    providers: {
+      cognee: {
+        enabled: typeof cognee.enabled === 'boolean' ? cognee.enabled : true,
+        tier: TIERS.includes(cognee.tier) ? cognee.tier : 'standard',
+      },
+      tdai: {
+        enabled: typeof tdai.enabled === 'boolean' ? tdai.enabled : true,
+        tier: TIERS.includes(tdai.tier) ? tdai.tier : 'standard',
+        baseUrl: firstNonEmptyString(tdai.baseUrl, DEFAULT_TDAI_BASE_URL),
+        serviceId: firstNonEmptyString(tdai.serviceId, DEFAULT_TDAI_SERVICE_ID),
+        // 探针用会话 id；无活跃会话 id 时用这个（M1 不做会话追踪）。
+        conversationId: firstNonEmptyString(tdai.conversationId, PROBE_CONVERSATION_ID),
+      },
+    },
+  }
+}
+
+/** 深合并（patch 覆盖 base；仅普通对象递归）。 */
+function deepMerge(base, patch) {
+  const out = { ...base }
+  for (const [key, value] of Object.entries(isPlainObject(patch) ? patch : {})) {
+    if (isPlainObject(value) && isPlainObject(out[key])) out[key] = deepMerge(out[key], value)
+    else out[key] = value
+  }
+  return out
+}
+
+async function readJsonFileSafe(path) {
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8'))
+    return isPlainObject(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 同步版（apply 时读小配置文件，避免异步加载与 POST /config 写盘竞态）。 */
+function readJsonFileSafeSync(path) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    return isPlainObject(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 路径解析抽成可注入参数（测试注入临时目录）。 */
+function resolvePaths(options = {}) {
+  const opts = isPlainObject(options) ? options : {}
+  return {
+    stateFile: typeof opts.stateFile === 'string' && opts.stateFile ? opts.stateFile : DEFAULT_STATE_FILE,
+    eventsFile: typeof opts.eventsFile === 'string' && opts.eventsFile ? opts.eventsFile : DEFAULT_EVENTS_FILE,
+    configFile:
+      typeof opts.configFile === 'string' && opts.configFile ? opts.configFile : join(DEFAULT_STATE_DIR, 'config.json'),
+  }
+}
+
+export function apply(ctx, config = {}, options = {}) {
+  const log = (level, ...args) => ctx.logger?.[level]?.(...args)
+  const paths = resolvePaths(options)
+  const readConnection =
+    typeof options?.readConnection === 'function' ? options.readConnection : readCogneeConnection
+  const makeScheduler =
+    typeof options?.schedulerFactory === 'function'
+      ? options.schedulerFactory
+      : (deps) => createScheduler(deps)
+
+  /* ---- 状态机：显式传文件路径，具备重启恢复与观测日志（纯内存态是留给测试的降级形态） ---- */
+  const state = createHealthState({
+    stateFile: paths.stateFile,
+    eventsFile: paths.eventsFile,
+  })
+
+  state.onTransition((transition) => {
+    log(
+      'info',
+      'memory-hub: %s 状态迁移 %s → %s（%s）',
+      transition.providerId,
+      transition.from,
+      transition.to,
+      transition.detail || '-',
+    )
+  })
+
+  /* ---- 适配器：cognee 每次探针前重读连接文件（key 可能被 Cognee 设置页轮换）；tdai 可换配置 ---- */
+
+  function createCogneeFreshAdapter() {
+    return {
+      id: 'cognee',
+      async probeLight() {
+        return createCogneeAdapter(await readConnection()).probeLight()
+      },
+      async probeMedium() {
+        return createCogneeAdapter(await readConnection()).probeMedium()
+      },
+    }
+  }
+
+  function createTdaiProxyAdapter() {
+    let target = createTdaiAdapter({
+      baseUrl: undefined, // 占位，由 retarget 立即覆盖
+      serviceId: undefined,
+      conversationId: undefined,
+    })
+    function retarget(tdaiConfig) {
+      target = createTdaiAdapter({
+        baseUrl: tdaiConfig.baseUrl,
+        serviceId: tdaiConfig.serviceId,
+        conversationId: tdaiConfig.conversationId,
+      })
+    }
+    return {
+      id: 'tdai',
+      probeLight: () => target.probeLight(),
+      probeMedium: () => target.probeMedium(),
+      retarget,
+    }
+  }
+
+  /* ---- hubConfig：bundle config 为默认层，设置页落盘 config.json 覆盖 ---- */
+
+  const hubConfig = normalizeHubConfig(config)
+  const cogneeAdapter = createCogneeFreshAdapter()
+  const tdaiAdapter = createTdaiProxyAdapter()
+  const adapters = { cognee: cogneeAdapter, tdai: tdaiAdapter }
+  tdaiAdapter.retarget(hubConfig.providers.tdai)
+
+  // 落盘覆盖层：apply 时同步读一次（文件很小，且避免与随后的 POST /config 写盘竞态）。
+  const storedConfig = readJsonFileSafeSync(paths.configFile)
+  if (Object.keys(storedConfig).length > 0) {
+    hubConfig.providers = normalizeHubConfig(deepMerge(config, storedConfig)).providers
+    log('info', 'memory-hub: 已加载配置文件 %s', paths.configFile)
+  }
+
+  /* ---- 调度器：hub 级单例；热更新 = 同一实例 stop → 换配置 → start ---- */
+
+  let scheduler = null
+
+  function ensureScheduler() {
+    if (!scheduler) {
+      scheduler = makeScheduler({ adapters, state, hubConfig })
+    }
+    return scheduler
+  }
+
+  /** 把归一化后的 hubConfig 热应用到现有单例（scheduler 读 hubConfig 是活引用）。 */
+  function hotApply(nextHub) {
+    hubConfig.providers = nextHub.providers
+    tdaiAdapter.retarget(hubConfig.providers.tdai)
+    const instance = ensureScheduler()
+    instance.stop()
+    instance.start()
+  }
+
+  ensureScheduler().start()
+  // cordis 语义：effect(fn) 立即执行 fn，其返回值（函数）才是卸载时的清理回调。
+  ctx.effect(() => () => ensureScheduler().stop())
+
+  /* ---- 探针 / 启用集合 ---- */
+
+  function enabledProviderIds() {
+    return Object.entries(hubConfig.providers)
+      .filter(([, cfg]) => cfg && cfg.enabled !== false)
+      .map(([id]) => id)
+  }
+
+  async function probeNow(providerId, opts) {
+    return ensureScheduler().probeNow(providerId, opts)
+  }
+
+  /* ---- 钩子：turn/start ⇒ 会话首轮深检（节流在调度器内），任何异常不得抛出/阻塞 ---- */
+
+  ctx.on('session/event', (session, event) => {
+    try {
+      if (event?.type !== 'turn/start') return
+      void (async () => {
+        try {
+          await ensureScheduler().maybeSessionProbe()
+        } catch {
+          // 探针失败不影响对话
+        }
+      })()
+    } catch (error) {
+      log('warn', 'memory-hub: 会话钩子异常：%s', error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  /* ---- 工具 ---- */
+
+  ctx.inject(['tools'], (toolCtx) => {
+    const tools = toolCtx.get('tools')
+    if (!tools || typeof tools.register !== 'function') {
+      log('warn', 'memory-hub: tools 服务不可用，工具未注册')
+      return
+    }
+
+    function formatTime(at) {
+      if (!at) return '从未'
+      try {
+        return new Date(at).toLocaleString('zh-CN', { hour12: false })
+      } catch {
+        return String(at)
+      }
+    }
+
+    function layerLine(layer, label) {
+      if (!layer || layer.ok === null || layer.ok === undefined) return `${label}: 未探测`
+      const code = layer.code ?? '-'
+      return `${label}: ${layer.ok ? '通过' : '失败'}（${code}${layer.latencyMs != null ? `，${layer.latencyMs}ms` : ''}）`
+    }
+
+    function formatProvider(id, info) {
+      const lines = [`【${id}】状态: ${info.status}；最近检查: ${formatTime(info.lastCheckAt)}；最近正常: ${formatTime(info.lastOkAt)}`]
+      lines.push(`  ${layerLine(info.layers?.L1, 'L1 轻探')} / ${layerLine(info.layers?.L2, 'L2 中探')}`)
+      if (info.lastError) lines.push(`  最近错误: ${info.lastError}`)
+      return lines.join('\n')
+    }
+
+    toolCtx.effect(() =>
+      tools.register({
+        name: 'memory_health_report',
+        description: '查询记忆连接器健康状态：各记忆服务是否正常、最近检查/写入时间、待处理问题。',
+        parameters: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string', enum: ['cognee', 'tdai'] },
+            refresh: { type: 'boolean', description: '先立即深检再返回' },
+          },
+          additionalProperties: false,
+        },
+        output: TEXT_OUTPUT,
+        timeoutMs: 120000,
+        async execute(args) {
+          try {
+            const ids = enabledProviderIds()
+            if (ids.length === 0) {
+              return '当前没有任何启用的记忆连接器（cognee / tdai 均未启用）。可在 memory-hub 面板（/memory-hub）开启探活。'
+            }
+            let targets = ids
+            const wanted = typeof args?.provider === 'string' ? args.provider.trim() : ''
+            if (wanted) {
+              if (!hubConfig.providers[wanted]?.enabled) {
+                return `记忆连接器 ${wanted} 未启用，无法报告其健康状态。`
+              }
+              targets = [wanted]
+            }
+            if (args?.refresh === true) {
+              for (const id of targets) {
+                try {
+                  await probeNow(id, { tier: 'deep' })
+                } catch {
+                  // 单个 provider 深检失败不影响报告生成
+                }
+              }
+            }
+            const status = state.getStatus()
+            const lines = [`记忆连接器健康状态（聚合: ${status.aggregate}）`]
+            for (const id of targets) {
+              const info = status.providers[id]
+              lines.push(info ? formatProvider(id, info) : `【${id}】尚未探测（等待首次心跳）`)
+            }
+            lines.push(`探测频率档: cognee=${hubConfig.providers.cognee?.tier ?? '-'}, tdai=${hubConfig.providers.tdai?.tier ?? '-'}`)
+            return lines.join('\n')
+          } catch (error) {
+            return `查询记忆健康状态失败：${error instanceof Error ? error.message : String(error)}`
+          }
+        },
+      }),
+    )
+
+    log('info', 'memory-hub: 已注册工具 memory_health_report')
+  })
+
+  /* ---- 路由 ---- */
+
+  ctx.inject(['webServer'], (webCtx) => {
+    const webServer = webCtx.get('webServer')
+    if (!webServer || typeof webServer.register !== 'function') {
+      log('warn', 'memory-hub: webServer 服务不可用，面板路由未注册')
+      return
+    }
+
+    const ROUTE = '/memory-hub'
+
+    async function readJsonBody(req, limit = 64 * 1024) {
+      const chunks = []
+      let size = 0
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size > limit) throw new Error('请求体过大')
+        chunks.push(chunk)
+      }
+      if (chunks.length === 0) return {}
+      return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    }
+
+    function sendJson(res, status, payload) {
+      const body = JSON.stringify(payload)
+      res.statusCode = status
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.setHeader('cache-control', 'no-store')
+      res.end(body)
+    }
+
+    async function configPayload() {
+      const conn = await readConnection().catch(() => ({ baseUrl: '', datasetName: '', apiKey: '' }))
+      const key = typeof conn.apiKey === 'string' ? conn.apiKey : ''
+      return {
+        hub: hubConfig,
+        cognee: {
+          baseUrl: conn.baseUrl,
+          datasetName: conn.datasetName,
+          // 只发掩码，绝不下发明文 key。
+          apiKeyHint: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : '',
+        },
+      }
+    }
+
+    async function writeConfigFile(nextHub) {
+      await mkdir(dirname(paths.configFile), { recursive: true })
+      await writeFile(paths.configFile, `${JSON.stringify(nextHub, null, 2)}\n`, 'utf8')
+    }
+
+    webCtx.effect(() =>
+      webServer.register({
+        kind: 'prefix',
+        path: ROUTE,
+        handler: async (req, res) => {
+          const path = (req.url ?? '/').split('?')[0].slice(ROUTE.length) || '/'
+          const method = req.method ?? 'GET'
+          try {
+            if (method === 'GET' && path === '/status') {
+              sendJson(res, 200, state.getStatus())
+              return
+            }
+            if (method === 'GET' && path === '/status/detail') {
+              sendJson(res, 200, state.snapshot())
+              return
+            }
+            if (method === 'POST' && path === '/check') {
+              const body = await readJsonBody(req)
+              const wanted = typeof body?.provider === 'string' ? body.provider.trim() : ''
+              const targets = wanted ? [wanted] : enabledProviderIds()
+              for (const id of targets) {
+                try {
+                  await probeNow(id, { tier: 'deep' })
+                } catch {
+                  // 单个 provider 失败继续下一个
+                }
+              }
+              sendJson(res, 200, state.getStatus())
+              return
+            }
+            if (method === 'GET' && path === '/config') {
+              sendJson(res, 200, await configPayload())
+              return
+            }
+            if (method === 'POST' && path === '/config') {
+              const body = await readJsonBody(req)
+              const incoming = isPlainObject(body?.hub) ? body.hub : body
+              const nextHub = normalizeHubConfig(deepMerge(hubConfig, incoming))
+              await writeConfigFile(nextHub)
+              hotApply(nextHub)
+              log('info', 'memory-hub: 配置已更新并热生效')
+              sendJson(res, 200, { ok: true, hub: hubConfig })
+              return
+            }
+            sendJson(res, 404, { error: `unknown route: ${method} ${path}` })
+          } catch (error) {
+            sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+          }
+        },
+      }),
+    )
+  })
 }

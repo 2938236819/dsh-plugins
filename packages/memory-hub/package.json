@@ -24,6 +24,9 @@
   },
   "files": [
     "index.js",
+    "adapters.js",
+    "state.js",
+    "scheduler.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

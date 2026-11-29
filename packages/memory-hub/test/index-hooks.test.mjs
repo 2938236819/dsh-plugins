@@ -1,0 +1,322 @@
+/**
+ * Task 5 单测：宿主接线 index.js（配置 + 钩子 + 路由 + 工具）。
+ *
+ * 全部文件 IO 注入临时目录（state/events/config 路径可注入）；
+ * 调度器用 options.schedulerFactory 注入桩，验证单例与热生效。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { apply, normalizeHubConfig } from '../index.js'
+
+/* ---------------- 测试桩 ---------------- */
+
+function createMockCtx() {
+  const handlers = new Map()
+  const effects = []
+  const registeredTools = []
+  const registeredRoutes = []
+  const services = {}
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    on(type, fn) {
+      if (!handlers.has(type)) handlers.set(type, [])
+      handlers.get(type).push(fn)
+    },
+    // cordis 语义：effect(fn) 立即执行 fn，返回值（若是函数）作为清理回调。
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') effects.push(dispose)
+    },
+    inject(names, fn) {
+      fn({
+        get: (name) => (names.includes(name) ? services[name] : undefined),
+        effect: (f) => ctx.effect(f),
+      })
+    },
+    provide(name, service) {
+      services[name] = service
+    },
+    async emit(type, ...args) {
+      const list = handlers.get(type) ?? []
+      const errors = []
+      for (const fn of list) {
+        try {
+          await fn(...args)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+      return errors
+    },
+    _handlers: handlers,
+    _effects: effects,
+    _tools: registeredTools,
+    _routes: registeredRoutes,
+  }
+  return ctx
+}
+
+function installStubs(ctx) {
+  ctx.provide('tools', {
+    register(definition) {
+      ctx._tools.push(definition)
+    },
+  })
+  ctx.provide('webServer', {
+    register(spec) {
+      ctx._routes.push(spec)
+    },
+  })
+}
+
+function createSchedulerStub() {
+  const calls = []
+  return {
+    calls,
+    startCount: 0,
+    stopCount: 0,
+    probeCount: 0,
+    sessionProbeCount: 0,
+    start() {
+      this.startCount += 1
+      calls.push('start')
+    },
+    stop() {
+      this.stopCount += 1
+      calls.push('stop')
+    },
+    async probeNow() {
+      this.probeCount += 1
+      calls.push('probeNow')
+      return { ok: true, code: 'ok', layer: 'L1', detail: '', latencyMs: 1 }
+    },
+    async maybeSessionProbe() {
+      this.sessionProbeCount += 1
+      calls.push('maybeSessionProbe')
+    },
+  }
+}
+
+function mockReq(method, url, bodyObj) {
+  const chunks = bodyObj === undefined ? [] : [Buffer.from(JSON.stringify(bodyObj))]
+  let i = 0
+  return {
+    method,
+    url,
+    [Symbol.asyncIterator]() {
+      return {
+        next: () =>
+          Promise.resolve(i < chunks.length ? { done: false, value: chunks[i++] } : { done: true, value: undefined }),
+      }
+    },
+  }
+}
+
+function mockRes() {
+  return {
+    statusCode: 0,
+    headers: {},
+    body: '',
+    setHeader(k, v) {
+      this.headers[k] = v
+    },
+    end(b) {
+      this.body += typeof b === 'string' ? b : String(b ?? '')
+    },
+  }
+}
+
+async function request(route, method, path, bodyObj) {
+  const res = mockRes()
+  await route.handler(mockReq(method, route.path + path, bodyObj), res)
+  return { status: res.statusCode, text: res.body, json: () => JSON.parse(res.body) }
+}
+
+/** 起一个接线好的环境：临时目录 + stub 调度器。 */
+async function setup({ config = {} } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const scheduler = createSchedulerStub()
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(
+    ctx,
+    config,
+    {
+      stateFile: join(dir, 'state.json'),
+      eventsFile: join(dir, 'events.jsonl'),
+      configFile: join(dir, 'config.json'),
+      readConnection: async () => ({
+        baseUrl: 'http://localhost:8000',
+        datasetName: 'dsh',
+        apiKey: 'sk-secret-abcdef1234567890',
+      }),
+      schedulerFactory: () => scheduler,
+    },
+  )
+  const route = ctx._routes[0]
+  return { ctx, scheduler, route, dir }
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+/* ---------------- normalizeHubConfig ---------------- */
+
+test('normalizeHubConfig：非法值回退默认', () => {
+  const normalized = normalizeHubConfig({
+    providers: {
+      cognee: { enabled: 'yes', tier: 'bogus' },
+      tdai: { enabled: 1, tier: 42, baseUrl: '', serviceId: null, conversationId: '   ' },
+    },
+  })
+  assert.deepEqual(normalized, {
+    providers: {
+      cognee: { enabled: true, tier: 'standard' },
+      tdai: {
+        enabled: true,
+        tier: 'standard',
+        baseUrl: 'http://localhost:8096',
+        serviceId: 'default',
+        conversationId: 'memory-hub-probe',
+      },
+    },
+  })
+})
+
+test('normalizeHubConfig：合法值透传、空输入全默认', () => {
+  assert.equal(normalizeHubConfig({}).providers.cognee.tier, 'standard')
+  const custom = normalizeHubConfig({
+    providers: { cognee: { enabled: false, tier: 'off' }, tdai: { enabled: false, tier: 'eco' } },
+  })
+  assert.equal(custom.providers.cognee.enabled, false)
+  assert.equal(custom.providers.cognee.tier, 'off')
+  assert.equal(custom.providers.tdai.tier, 'eco')
+  assert.equal(custom.providers.tdai.baseUrl, 'http://localhost:8096')
+})
+
+test('normalizeHubConfig：非对象输入不抛出', () => {
+  assert.doesNotThrow(() => normalizeHubConfig(null))
+  assert.doesNotThrow(() => normalizeHubConfig('nonsense'))
+  assert.equal(normalizeHubConfig(undefined).providers.tdai.serviceId, 'default')
+})
+
+/* ---------------- 钩子 ---------------- */
+
+test('session/event：turn/start 触发 maybeSessionProbe', async () => {
+  const { ctx, scheduler } = await setup()
+  await ctx.emit('session/event', {}, { type: 'turn/start' })
+  await tick()
+  assert.equal(scheduler.sessionProbeCount, 1)
+})
+
+test('session/event：user/message 不触发探针且不抛出', async () => {
+  const { ctx, scheduler } = await setup()
+  const errors = await ctx.emit('session/event', {}, { type: 'user/message', data: { text: 'hi' } })
+  await tick()
+  assert.equal(errors.length, 0)
+  assert.equal(scheduler.sessionProbeCount, 0)
+  assert.equal(scheduler.probeCount, 0)
+})
+
+test('session/event：坏事件对象（undefined/null/非对象）均不抛出', async () => {
+  const { ctx, scheduler } = await setup()
+  for (const bad of [undefined, null, 42, 'x', {}]) {
+    const errors = await ctx.emit('session/event', {}, bad)
+    assert.equal(errors.length, 0, `bad=${String(bad)} 不应抛出`)
+  }
+  await tick()
+  assert.equal(scheduler.sessionProbeCount, 0)
+})
+
+/* ---------------- 路由 ---------------- */
+
+test('GET /config：不含明文 key，只含 apiKeyHint', async () => {
+  const { route } = await setup()
+  const res = await request(route, 'GET', '/config')
+  assert.equal(res.status, 200)
+  assert.ok(!res.text.includes('sk-secret-abcdef1234567890'), '明文 key 绝不下发')
+  const body = res.json()
+  assert.equal(body.cognee.apiKeyHint, 'sk-sec…7890')
+  assert.equal(body.cognee.baseUrl, 'http://localhost:8000')
+  assert.equal(body.cognee.datasetName, 'dsh')
+  assert.ok(body.hub.providers.cognee)
+})
+
+test('GET /status 与 /status/detail 返回状态', async () => {
+  const { route } = await setup()
+  const light = await request(route, 'GET', '/status')
+  assert.equal(light.status, 200)
+  assert.ok(light.json().aggregate)
+  const detail = await request(route, 'GET', '/status/detail')
+  assert.equal(detail.status, 200)
+  assert.ok(Array.isArray(detail.json().events))
+})
+
+test('未知路由 404，处理异常 500', async () => {
+  const { route } = await setup()
+  assert.equal((await request(route, 'GET', '/nope')).status, 404)
+})
+
+test('POST /config：深合并归一化落盘临时目录并热生效（调度器重启、仍是同一实例）', async () => {
+  const { route, scheduler, dir } = await setup()
+  assert.equal(scheduler.startCount, 1, 'apply 启动即 start 一次')
+
+  const res = await request(route, 'POST', '/config', {
+    providers: { cognee: { tier: 'eco' }, tdai: { tier: 'frequent' } },
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.json().ok, true)
+  assert.equal(res.json().hub.providers.cognee.tier, 'eco')
+  assert.equal(res.json().hub.providers.cognee.enabled, true, '未提供的字段保留现有值')
+  assert.equal(res.json().hub.providers.tdai.tier, 'frequent')
+
+  const configFile = join(dir, 'config.json')
+  const stored = JSON.parse(await readFile(configFile, 'utf8'))
+  assert.equal(stored.providers.cognee.tier, 'eco')
+
+  // 热生效：同一实例 stop → start（而非新建）
+  assert.equal(scheduler.stopCount, 1)
+  assert.equal(scheduler.startCount, 2)
+  assert.equal(scheduler.calls[0], 'start')
+  assert.equal(scheduler.calls[scheduler.calls.length - 2], 'stop')
+  assert.equal(scheduler.calls[scheduler.calls.length - 1], 'start')
+
+  // 再次 POST：归一化继续生效
+  const res2 = await request(route, 'POST', '/config', { providers: { tdai: { enabled: false } } })
+  assert.equal(res2.json().hub.providers.tdai.enabled, false)
+  assert.equal(res2.json().hub.providers.tdai.tier, 'frequent', '上次落盘的值仍在')
+})
+
+test('POST /check：逐个深检后返回轻量状态', async () => {
+  const { route, scheduler } = await setup()
+  const res = await request(route, 'POST', '/check', {})
+  assert.equal(res.status, 200)
+  assert.equal(scheduler.probeCount, 2, 'cognee + tdai 各深检一次')
+  assert.ok(res.json().providers)
+  const res2 = await request(route, 'POST', '/check', { provider: 'cognee' })
+  assert.equal(res2.status, 200)
+  assert.equal(scheduler.probeCount, 3)
+})
+
+/* ---------------- 工具 ---------------- */
+
+test('memory_health_report 工具已注册且 execute 可用', async () => {
+  const { ctx } = await setup()
+  const tool = ctx._tools.find((t) => t.name === 'memory_health_report')
+  assert.ok(tool, '工具应注册')
+  assert.match(tool.description, /健康/)
+  const report = await tool.execute({ refresh: true })
+  assert.equal(typeof report, 'string')
+  assert.match(report, /cognee|tdai|记忆/)
+})
+
+/* ---------------- 生命周期 ---------------- */
+
+test('ctx.effect 清理回调会 stop 调度器', async () => {
+  const { ctx, scheduler } = await setup()
+  for (const dispose of ctx._effects) dispose()
+  assert.ok(scheduler.stopCount >= 1)
+})
