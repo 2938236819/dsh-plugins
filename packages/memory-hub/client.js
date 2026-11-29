@@ -60,6 +60,7 @@ window.__ModuleLoader__.load({
         tdaiBaseUrl: '服务地址（baseUrl）',
         tdaiServiceId: '服务 ID（serviceId）',
         tdaiConversationId: '会话 ID（conversationId）',
+        tdaiConversationIdHint: '探针身份自动取自活跃会话，此字段暂不生效。',
         configSaveFailed: '配置保存失败',
         cogneeBaseUrl: '服务地址',
         cogneeDataset: '数据集（dataset）',
@@ -105,6 +106,7 @@ window.__ModuleLoader__.load({
         tdaiBaseUrl: 'Base URL',
         tdaiServiceId: 'Service ID',
         tdaiConversationId: 'Conversation ID',
+        tdaiConversationIdHint: 'Probe identity comes from the active session automatically; this field has no effect yet.',
         configSaveFailed: 'Failed to save config',
         cogneeBaseUrl: 'Base URL',
         cogneeDataset: 'Dataset',
@@ -389,6 +391,13 @@ window.__ModuleLoader__.load({
     let LOCALE_T = (key) => key
     let fetchHub = async () => null
 
+    /** provider id → 显示名（与卡片标题同源 locale）：toast「记忆「X」」说人话，不暴露原始 id。 */
+    function providerLabel(id) {
+      if (id === 'cognee') return LOCALE_T('providerCognee')
+      if (id === 'tdai') return LOCALE_T('providerTdai')
+      return id
+    }
+
     /** 状态迁移 diff：进入 down / 恢复 healthy / 转 degraded 各弹一条；基线前与持续同态不弹。 */
     function diffAndNotify(providers) {
       for (const [id, info] of Object.entries(providers ?? {})) {
@@ -397,7 +406,7 @@ window.__ModuleLoader__.load({
         const prev = lastProviderStatus.get(id)
         if (prev && prev !== next) {
           const key = next === 'down' ? 'toastDown' : next === 'healthy' ? 'toastRecovered' : next === 'degraded' ? 'toastDegraded' : null
-          if (key) notify(LOCALE_T(key, { name: id }))
+          if (key) notify(LOCALE_T(key, { name: providerLabel(id) }))
         }
         lastProviderStatus.set(id, next)
       }
@@ -749,9 +758,10 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'mhy-field-label' }, t('tdaiConversationId')),
                   h('input', {
                     className: 'mhy-input', value: draft?.conversationId ?? '',
-                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), conversationId: e.target.value })),
-                    onBlur: saveField('conversationId'),
-                  })))
+                    // 探针身份自动取活跃会话 id（retarget 忽略该配置）：只展示配置值，不可编辑。
+                    disabled: true, readOnly: true,
+                  })),
+                h('div', { className: 'mhy-hint' }, t('tdaiConversationIdHint')))
             : h(React.Fragment, null,
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeBaseUrl')),

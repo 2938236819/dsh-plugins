@@ -29,6 +29,7 @@
   "tdaiBaseUrl": "服务地址（baseUrl）",
   "tdaiServiceId": "服务 ID（serviceId）",
   "tdaiConversationId": "会话 ID（conversationId）",
+  "tdaiConversationIdHint": "探针身份自动取自活跃会话，此字段暂不生效。",
   "configSaveFailed": "配置保存失败",
   "cogneeBaseUrl": "服务地址",
   "cogneeDataset": "数据集（dataset）",

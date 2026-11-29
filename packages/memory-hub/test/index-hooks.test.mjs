@@ -302,6 +302,14 @@ test('POST /check：逐个深检后返回轻量状态', async () => {
   assert.equal(scheduler.probeCount, 3)
 })
 
+test('POST /check：未知 provider 返回 400 unknown provider 且不触发探针', async () => {
+  const { route, scheduler } = await setup()
+  const res = await request(route, 'POST', '/check', { provider: 'nope' })
+  assert.equal(res.status, 400)
+  assert.equal(res.json().error, 'unknown provider')
+  assert.equal(scheduler.probeCount, 0, '未知 provider 不得触发任何探针')
+})
+
 // 注意：该用例必须在「启动时 tdai adapter 吃到 config.json 覆盖层」之前跑——
 // 那条用例会经钩子设置模块级 activeSessionId，本用例依赖「从未有活跃会话」的前提。
 

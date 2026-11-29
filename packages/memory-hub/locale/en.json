@@ -29,6 +29,7 @@
   "tdaiBaseUrl": "Base URL",
   "tdaiServiceId": "Service ID",
   "tdaiConversationId": "Conversation ID",
+  "tdaiConversationIdHint": "Probe identity comes from the active session automatically; this field has no effect yet.",
   "configSaveFailed": "Failed to save config",
   "cogneeBaseUrl": "Base URL",
   "cogneeDataset": "Dataset",

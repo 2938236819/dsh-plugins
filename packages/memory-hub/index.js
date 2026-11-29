@@ -46,6 +46,9 @@ let activeSessionId = null
 
 const TIERS = Object.keys(TIER_INTERVALS_MIN)
 
+/** 已知记忆连接器 id（工具 enum 与 /check 校验共用同一份清单）。 */
+const PROVIDER_IDS = ['cognee', 'tdai']
+
 /** 工具输出统一按纯文本回给模型。 */
 const TEXT_OUTPUT = {
   schema: { type: 'string' },
@@ -308,7 +311,7 @@ export function apply(ctx, config = {}, options = {}) {
         parameters: {
           type: 'object',
           properties: {
-            provider: { type: 'string', enum: ['cognee', 'tdai'] },
+            provider: { type: 'string', enum: PROVIDER_IDS },
             refresh: { type: 'boolean', description: '先立即深检再返回' },
           },
           additionalProperties: false,
@@ -425,6 +428,11 @@ export function apply(ctx, config = {}, options = {}) {
             if (method === 'POST' && path === '/check') {
               const body = await readJsonBody(req)
               const wanted = typeof body?.provider === 'string' ? body.provider.trim() : ''
+              // 未知 id 直接 400：过滤后剩下的空集合静默 no-op 会让调用方误以为体检生效。
+              if (wanted && !PROVIDER_IDS.includes(wanted)) {
+                sendJson(res, 400, { error: 'unknown provider' })
+                return
+              }
               const targets = wanted ? [wanted] : enabledProviderIds()
               for (const id of targets) {
                 try {
