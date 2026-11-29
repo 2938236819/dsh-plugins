@@ -74,6 +74,11 @@ window.__ModuleLoader__.load({
         toastDown: '记忆「{name}」失联（已确认）',
         toastRecovered: '记忆「{name}」已恢复',
         toastDegraded: '记忆「{name}」部分异常',
+        l3Confirmed: '已确认落库',
+        l3Miss: '未检索到',
+        l3Idle: '未启用',
+        l3NoSession: '未启用（无会话身份）',
+        l3Hint: 'L3：写入内容回读验证——证明记忆不只是服务活着，而是真的落库了。',
       },
       en: {
         panelTitle: 'Memory',
@@ -120,6 +125,11 @@ window.__ModuleLoader__.load({
         toastDown: 'Memory "{name}" lost (confirmed)',
         toastRecovered: 'Memory "{name}" recovered',
         toastDegraded: 'Memory "{name}" degraded',
+        l3Confirmed: 'Write confirmed',
+        l3Miss: 'Not retrieved',
+        l3Idle: 'Not enabled',
+        l3NoSession: 'Not enabled (no session identity)',
+        l3Hint: 'L3: reads back what was written — proof the memory actually landed, not just that the service is up.',
       },
     }
 
@@ -453,16 +463,43 @@ window.__ModuleLoader__.load({
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
     }
 
-    /** 层（L1/L2/L3）明细行：ok true 绿勾 / false 红叉 / '—' 或缺失灰杠 + code + detail 摘要。 */
-    function LayerRow({ label, layer, t }) {
+    /**
+     * 层语义配色：probe（L1/L2）失败归红；writeBack（L3 写入回读）失败归黄——
+     * 红只留给 L1/L2 的 down，「未检索到」不是失联信号（可能是还没 cognify 收敛）。
+     * 每档 { mark, cls, label? }；label 是可选 locale key 生成器（L1/L2 不加前缀，与既有行同构）。
+     */
+    const LAYER_PALETTE = {
+      probe: {
+        ok: { mark: '✓', cls: 'mhy-layer-mark-ok' },
+        fail: { mark: '✕', cls: 'mhy-layer-mark-err' },
+        idle: { mark: '—', cls: 'mhy-layer-mark-idle' },
+      },
+      writeBack: {
+        ok: { mark: '✓', cls: 'mhy-layer-mark-ok', label: () => 'l3Confirmed' },
+        fail: { mark: '✳', cls: 'mhy-layer-mark-warn', label: () => 'l3Miss' },
+        // '—'（灰）：unsupported 是「未启用」，no-session 是「无会话身份」，都不是失败。
+        idle: { mark: '—', cls: 'mhy-layer-mark-idle', label: (code) => (code === 'no-session' ? 'l3NoSession' : 'l3Idle') },
+      },
+    }
+
+    /**
+     * 层（L1/L2/L3）明细行：ok true 绿勾 / false 叉 / '—' 或非布尔灰杠 + code + detail 摘要。
+     * variant='writeBack'（L3）在摘要前多一句人话状态：「已确认落库 / 未检索到 / 未启用」。
+     * 形状防御：ok 不是布尔一律按 '—' 渲染，绝不把脏数据画成绿勾。
+     */
+    function LayerRow({ label, layer, t, variant = 'probe' }) {
       const ok = layer?.ok
-      const mark = ok === true ? '✓' : ok === false ? '✕' : '—'
-      const cls = ok === true ? 'mhy-layer-mark-ok' : ok === false ? 'mhy-layer-mark-err' : 'mhy-layer-mark-idle'
-      const summary = [layer?.code != null ? String(layer.code) : '', String(layer?.detail ?? '').trim()]
-        .filter(Boolean).join(' · ')
+      const palette = LAYER_PALETTE[variant] ?? LAYER_PALETTE.probe
+      const state = ok === true ? palette.ok : ok === false ? palette.fail : palette.idle
+      const code = layer?.code != null ? String(layer.code) : ''
+      const summary = [
+        state.label ? t(state.label(code)) : '',
+        code,
+        String(layer?.detail ?? '').trim(),
+      ].filter(Boolean).join(' · ')
       return h('div', { className: 'mhy-layer-row' },
         h('span', { className: 'mhy-layer-name' }, label),
-        h('span', { className: cls + ' mhy-layer-mark' }, mark),
+        h('span', { className: state.cls + ' mhy-layer-mark' }, state.mark),
         h('span', { className: 'mhy-layer-detail', title: summary }, summary || t('none')),
         layer?.at != null ? h('span', { className: 'mhy-layer-at' }, fmtTime(layer.at, t)) : null)
     }
@@ -764,7 +801,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mhy-layers' },
           h(LayerRow, { label: 'L1', layer: layers.L1, t }),
           h(LayerRow, { label: 'L2', layer: layers.L2, t }),
-          h(LayerRow, { label: 'L3', layer: layers.L3, t })),
+          h(LayerRow, { label: 'L3', layer: layers.L3, t, variant: 'writeBack' })),
+        h('div', { className: 'mhy-l3-hint' }, t('l3Hint')),
         h('div', { className: 'mhy-card-times' },
           h('span', null, `${t('lastCheck')}: ${fmtTime(info?.lastCheckAt, t)}`),
           h('span', null, `${t('lastOk')}: ${fmtTime(info?.lastOkAt, t)}`)),
@@ -851,9 +889,11 @@ window.__ModuleLoader__.load({
 .mhy-layer-mark{flex:none;width:14px;text-align:center;font-weight:600}
 .mhy-layer-mark-ok{color:var(--mhy-ok-l1, var(--dsw-alias-state-success-primary, #1a7f37))}
 .mhy-layer-mark-err{color:var(--mhy-err-l1, var(--dsw-alias-state-error-primary, #cf222e))}
+.mhy-layer-mark-warn{color:var(--mhy-warn-l1, var(--dsw-alias-state-warn-primary, #9a6700))}
 .mhy-layer-mark-idle{color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
 .mhy-layer-detail{flex:1;min-width:0;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mhy-layer-at{flex:none;font-size:11px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-variant-numeric:tabular-nums}
+.mhy-l3-hint{font-size:11px;line-height:1.5;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
 .mhy-card-times{display:flex;gap:14px;font-size:11px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-variant-numeric:tabular-nums}
 .mhy-card-config{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
 .mhy-field{display:flex;flex-direction:column;gap:4px;font-size:12px}

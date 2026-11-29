@@ -42,5 +42,10 @@
   "toastDown": "记忆「{name}」失联（已确认）",
   "toastRecovered": "记忆「{name}」已恢复",
   "toastDegraded": "记忆「{name}」部分异常",
-  "cogneeEditableHint": "修改后自动热生效，无需重启。"
+  "cogneeEditableHint": "修改后自动热生效，无需重启。",
+  "l3Confirmed": "已确认落库",
+  "l3Miss": "未检索到",
+  "l3Idle": "未启用",
+  "l3NoSession": "未启用（无会话身份）",
+  "l3Hint": "L3：写入内容回读验证——证明记忆不只是服务活着，而是真的落库了。"
 }

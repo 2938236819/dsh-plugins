@@ -42,5 +42,10 @@
   "toastDown": "Memory \"{name}\" lost (confirmed)",
   "toastRecovered": "Memory \"{name}\" recovered",
   "toastDegraded": "Memory \"{name}\" degraded",
-  "cogneeEditableHint": "Changes apply automatically via hot reload."
+  "cogneeEditableHint": "Changes apply automatically via hot reload.",
+  "l3Confirmed": "Write confirmed",
+  "l3Miss": "Not retrieved",
+  "l3Idle": "Not enabled",
+  "l3NoSession": "Not enabled (no session identity)",
+  "l3Hint": "L3: reads back what was written — proof the memory actually landed, not just that the service is up."
 }
