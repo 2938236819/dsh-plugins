@@ -327,8 +327,7 @@ test('剧本⑦ 两条并发 submit → 补写串行（并发 1）', async () =>
   await cleanupDir(join(queueFile, '..'))
 })
 
-test('剧本⑦b 两条并发 submit 失败后逐条退避补写', async () => {
-  const { queueFile } = await tempQueueFile()
+test('剧本⑦b 两条并发 submit 失败后逐条退避补写', async () => {  const { queueFile } = await tempQueueFile()
   const add = createAddStub()
   add.next(new Error('down'))
   add.next(new Error('down'))
@@ -358,4 +357,66 @@ test('剧本⑦b 两条并发 submit 失败后逐条退避补写', async () => {
   assert.equal(q.size(), 0)
   q.dispose()
   await cleanupDir(join(queueFile, '..'))
+})
+
+/* ---------------- ⑧ rewrite 与并发 append 无丢失窗口（评审 Critical/Important 修复） ---------------- */
+
+test('剧本⑧ rename 快照在途时的新 submit append 不得被吞掉', async () => {
+  const { queueFile } = await tempQueueFile()
+  let releaseAdd
+  const addGate = new Promise((r) => (releaseAdd = r))
+  let releaseRename
+  let renameReached = false
+  const renameGate = new Promise((r) => (releaseRename = r))
+  const q = createCogneeWriteQueue({
+    queueFile,
+    // beforeRename 是可注入的时序钩子（同 timers 注入思路，供测试钉住 rename 窗口）
+    beforeRename: () => {
+      renameReached = true
+      return renameGate
+    },
+    addFn: async (t) => {
+      if (t === 'A') {
+        await addGate // A 首写在途，扣住串行链；释放后成功
+        return {}
+      }
+      throw new Error('down') // B/C 失败 → 行保留在 WAL，才能验证 rename 不吞行
+    },
+  })
+  const pA = q.submit('A') // 首写在途（链被扣住）
+  const pB = q.submit('B') // B 立即 append（WAL IO 空闲）
+  await tick()
+  releaseAdd() // A 成功 → 触发 rewriteWal → 卡在 beforeRename
+  for (let i = 0; i < 50 && !renameReached; i++) await tick()
+  assert.ok(renameReached, 'rewrite 应已推进到 rename 前')
+  const pC = q.submit('C') // C 的 append 与 rewrite 的 rename 同窗并发
+  releaseRename()
+  assert.equal(await pA, 'written')
+  assert.equal(await pB, 'queued')
+  assert.equal(await pC, 'queued')
+  const texts = (await readWal(queueFile)).map((l) => JSON.parse(l).text)
+  assert.ok(texts.includes('B'), 'B 行必须在 WAL')
+  assert.ok(texts.includes('C'), 'C 行不得被 rename 旧快照吞掉')
+  assert.ok(!texts.includes('A'), 'A 已写入应被移除')
+  q.dispose()
+  await cleanupDir(join(queueFile, '..'))
+})
+
+/* ---------------- ⑨ queueFile 父目录不存在 → 自动 mkdir（评审 Critical 修复） ---------------- */
+
+test('剧本⑨ queueFile 父目录不存在 → 构造时自动 mkdir，submit 诚实落盘', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cognee-queue-test-'))
+  const queueFile = join(dir, 'deep/a/b/cognee.jsonl') // 深层目录不存在
+  const q = createCogneeWriteQueue({ queueFile, addFn: async () => ({}) })
+  // 构造后立即 submit（钉住 mkdir 与首条 append 的顺序）
+  assert.equal(await q.submit('深层路径的第一条'), 'written')
+  assert.deepEqual(await readWal(queueFile), [], '成功后 WAL 清空')
+  // 失败路径也要能落盘（否则排队补写无从谈起）
+  const q2 = createCogneeWriteQueue({ queueFile, addFn: async () => { throw new Error('down') } })
+  assert.equal(await q2.submit('深层路径的第二条'), 'queued')
+  assert.equal((await readWal(queueFile)).length, 1, '拒网时 WAL 行存在')
+  assert.equal(q2.size(), 1)
+  q.dispose()
+  q2.dispose()
+  await cleanupDir(dir)
 })

@@ -55,28 +55,53 @@ export function createCogneeWriteQueue(opts = {}) {
     return run
   }
 
-  function appendWal(entry) {
+  // WAL 文件 IO 单通道：append 与 rewrite（含 rename）互斥排队，
+  // 结构性消除"rename 旧快照覆盖在途 append 的新行"的丢失窗口。
+  let walIO = Promise.resolve()
+  function enqueueWalIO(job) {
+    const run = walIO.then(job)
+    walIO = run.then(() => {}, () => {})
+    return run
+  }
+
+  // 构造时先建父目录（生产默认路径 ~/.dsh/... 不存在），且排在 WAL IO 队首：
+  // 之后任何 append 都在 mkdir 之后执行；mkdir 失败不抛出，submit 会诚实 'failed'。
+  enqueueWalIO(() => mkdir(dirname(queueFile), { recursive: true }).catch(() => {}))
+
+  const beforeRename = typeof opts.beforeRename === 'function' ? opts.beforeRename : null
+
+  function appendWalNow(entry) {
     // 只落持久化字段（walReady 是运行期 Promise，不进文件）
     return appendFile(queueFile, JSON.stringify({ id: entry.id, text: entry.text, attempts: entry.attempts }) + '\n', 'utf8')
   }
 
+  function appendWal(entry) {
+    return enqueueWalIO(() => appendWalNow(entry))
+  }
+
   /** 重写整个 WAL（原子：临时文件 + rename），只保留仍待写的条目。 */
-  async function rewriteWal() {
-    const entries = [...pending.values()]
-    // 等齐在途的 WAL append，避免重写时漏掉还没刷盘的条目。
-    await Promise.all(entries.map((entry) => entry.walReady ?? Promise.resolve(true)))
-    const lines = [...pending.values()].map((entry) => JSON.stringify({ id: entry.id, text: entry.text, attempts: entry.attempts }))
-    if (lines.length === 0) {
-      try {
-        await unlink(queueFile)
-      } catch {
-        /* 文件本就不存在，视作清空成功 */
+  function rewriteWal() {
+    // 与 append 同通道互斥：本 job 执行期间不会有新 append 落盘（新 append 排在本 job 之后）。
+    return enqueueWalIO(async () => {
+      const entries = [...pending.values()]
+      // 等齐在途的 WAL append，避免重写时漏掉还没刷盘的条目。
+      await Promise.all(entries.map((entry) => entry.walReady ?? Promise.resolve(true)))
+      const lines = [...pending.values()].map((entry) =>
+        JSON.stringify({ id: entry.id, text: entry.text, attempts: entry.attempts }),
+      )
+      if (lines.length === 0) {
+        try {
+          await unlink(queueFile)
+        } catch {
+          /* 文件本就不存在，视作清空成功 */
+        }
+        return
       }
-      return
-    }
-    const tmpFile = `${queueFile}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    await writeFile(tmpFile, lines.join('\n') + '\n', 'utf8')
-    await rename(tmpFile, queueFile)
+      const tmpFile = `${queueFile}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      await writeFile(tmpFile, lines.join('\n') + '\n', 'utf8')
+      if (beforeRename) await beforeRename() // 测试时序钩子（默认无）
+      await rename(tmpFile, queueFile)
+    })
   }
 
   function notify(entry, ok, error) {
