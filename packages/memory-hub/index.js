@@ -192,7 +192,6 @@ export function apply(ctx, config = {}, options = {}) {
   const cogneeAdapter = createCogneeFreshAdapter()
   const tdaiAdapter = createTdaiProxyAdapter()
   const adapters = { cognee: cogneeAdapter, tdai: tdaiAdapter }
-  tdaiAdapter.retarget(hubConfig.providers.tdai)
 
   // 落盘覆盖层：apply 时同步读一次（文件很小，且避免与随后的 POST /config 写盘竞态）。
   const storedConfig = readJsonFileSafeSync(paths.configFile)
@@ -200,6 +199,8 @@ export function apply(ctx, config = {}, options = {}) {
     hubConfig.providers = normalizeHubConfig(deepMerge(config, storedConfig)).providers
     log('info', 'memory-hub: 已加载配置文件 %s', paths.configFile)
   }
+  // retarget 必须在 stored 覆盖层合并之后：tdai 探针地址以最终 hubConfig 为准。
+  tdaiAdapter.retarget(hubConfig.providers.tdai)
 
   /* ---- 调度器：hub 级单例；热更新 = 同一实例 stop → 换配置 → start ---- */
 

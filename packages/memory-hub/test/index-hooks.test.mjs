@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply, normalizeHubConfig } from '../index.js'
+import { startMockServer } from './helpers/mock-server.mjs'
 
 /* ---------------- 测试桩 ---------------- */
 
@@ -299,6 +300,53 @@ test('POST /check：逐个深检后返回轻量状态', async () => {
   const res2 = await request(route, 'POST', '/check', { provider: 'cognee' })
   assert.equal(res2.status, 200)
   assert.equal(scheduler.probeCount, 3)
+})
+
+test('启动时 tdai adapter 吃到 config.json 覆盖层：探针打自定义 baseUrl 而非 bundle 默认', async () => {
+  // 自定义 tdai 地址：一个真实监听的 mock 服务（可捕获请求）。
+  const mock = await startMockServer((req, res, h) => {
+    h.sendJson(res, 200, { code: 0, data: [] })
+  })
+  const effectsToDispose = []
+  try {
+    const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+    const configFile = join(dir, 'config.json')
+    // apply 前落盘：自定义 tdai baseUrl（bundle 默认是 http://localhost:8096）。
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      configFile,
+      JSON.stringify({ providers: { tdai: { baseUrl: mock.url, serviceId: 'svc-x' } } }),
+      'utf8',
+    )
+
+    // 不注入 schedulerFactory：用真实调度器，探针才会真正打到 mock 服务。
+    const ctx = createMockCtx()
+    installStubs(ctx)
+    apply(ctx, {}, {
+      stateFile: join(dir, 'state.json'),
+      eventsFile: join(dir, 'events.jsonl'),
+      configFile,
+      readConnection: async () => ({ baseUrl: 'http://localhost:8000', datasetName: 'dsh', apiKey: 'k'.repeat(24) }),
+    })
+    effectsToDispose.push(...ctx._effects)
+    const route = ctx._routes[0]
+    const res = await request(route, 'POST', '/check', { provider: 'tdai' })
+    assert.equal(res.status, 200)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // deep = L1 + L2 顺序跑，两发都应落在自定义地址。
+    // mock-server 记录的 req.url 是路径；「mock 收到请求」本身就证明 baseUrl 是自定义地址
+    // （bundle 默认 localhost:8096 上没有监听者，打默认地址的话 mock.requests 为空）。
+    assert.equal(mock.requests.length, 2, 'tdai deep 探针应发出 L1+L2 两次')
+    for (const hit of mock.requests) {
+      assert.equal(hit.url, '/memory-bridge/v3/atomic/search')
+      assert.equal(hit.headers['x-tdai-service-id'], 'svc-x', 'serviceId 覆盖层同样生效')
+    }
+  } finally {
+    // 卸载调度器（清真实 interval）并关 mock，事件循环才能退出；断言失败也要清理。
+    for (const dispose of effectsToDispose) dispose()
+    await mock.close()
+  }
 })
 
 /* ---------------- 工具 ---------------- */
