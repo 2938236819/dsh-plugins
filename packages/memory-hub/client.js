@@ -1,83 +1,755 @@
 /**
- * @wfm-cn/dsh-memory-hub —— 客户端半部（M1 占位面板）。
+ * @wfm-cn/dsh-memory-hub —— 客户端半部（连接器面板）。
  *
  * 形态照 @wfm-cn/dsh-mcp-connectors 的 client.js：
  *   - `window.__ModuleLoader__.load({ id, factory })` 注册，React 由宿主 require('react') 注入；
  *   - factory 返回 `{ inject: ['slots', 'locale'], apply(ctx) }`；
  *   - apply 里用 `ctx.effect` + `ctx.slots.inject` 注册两个槽位：
  *       `sidebar.panellist`（左侧栏图标，id / order / locale 见下）与
- *       `main`（中央面板页，key = PANEL_ID，点侧栏图标即切到本面板）。
+ *       `main`（中央面板页，key = PANEL_ID）。
  *
- * 本任务只渲染静态占位页：面板骨架先跑通侧栏 → 主面板的注册链路，
- * 真实分层状态展示（cognee / tdai 的 L1/L2/L3）在后续任务接入。
+ * 功能：cognee / tdai 健康卡片（L1/L2/L3 明细 + 立即体检）、频率档与启用配置、
+ *       观测日志流、图标徽标（聚合状态圆点）、状态迁移 toast（右下角，挂 document.body）。
+ * 数据：宿主路由 /memory-hub/status（轻量）、/status/detail（全量+events 倒序）、
+ *       /check（深检）、/config（GET/POST，深合并）；客户端只做形状防御，字段缺失显示 "—"。
  */
 window.__ModuleLoader__.load({
   id: '@wfm-cn/dsh-memory-hub',
   factory(require) {
     const React = require('react')
+    const { useState, useEffect, useRef, useCallback } = React
     const h = React.createElement
 
     /** 面板标识：侧栏图标 id 与 main 面板 key 共用同一个值。 */
     const PANEL_ID = 'memory-hub'
     /** locale 命名空间：`ctx.locale.register(NS, DICTS)` 用它注册，注册项上的 locale 也用它。 */
     const NS = 'memory-hub'
+    /** 宿主路由前缀。 */
+    const API_BASE = '/memory-hub'
 
-    /** 本包文案字典：t(key) 里按当前语言取，缺 key 回退 key 本身。 */
+    /** 本包文案字典：t(key, params) 里按当前语言取，缺 key 回退 key 本身；{name} 占位替换。 */
     const DICTS = {
-      zh: { panelTitle: '记忆' },
-      en: { panelTitle: 'Memory' },
+      zh: {
+        panelTitle: '记忆',
+        panelDesc: 'cognee / tdai 两套记忆的分层健康观测：探针明细、体检、频率档与事件日志。',
+        aggregateLabel: '聚合状态',
+        aggregateHealthy: '正常',
+        aggregateDegraded: '部分异常',
+        aggregateDown: '失联',
+        offline: '离线',
+        providerCognee: 'Cognee 记忆库',
+        providerTdai: 'T-D.A.I 记忆',
+        statusHealthy: '正常',
+        statusDegraded: '部分异常',
+        statusDown: '失联',
+        statusUnknown: '未知',
+        checkNow: '立即体检',
+        checking: '体检中…',
+        checkFailed: '体检请求失败',
+        lastCheck: '最近检查',
+        lastOk: '最近成功',
+        lastError: '最近错误',
+        none: '—',
+        enabled: '启用',
+        tier: '探测频率',
+        tierOff: '关闭',
+        tierEco: '省电（30 分钟）',
+        tierStandard: '标准（10 分钟）',
+        tierFrequent: '频繁（5 分钟）',
+        tierSaved: '已保存',
+        tdaiBaseUrl: '服务地址（baseUrl）',
+        tdaiServiceId: '服务 ID（serviceId）',
+        tdaiConversationId: '会话 ID（conversationId）',
+        configSaveFailed: '配置保存失败',
+        cogneeBaseUrl: '服务地址',
+        cogneeDataset: '数据集（dataset）',
+        cogneeApiKey: 'API Key',
+        cogneeReadonlyHint: 'M1 版 cognee 地址与凭据只读，修改请前往 Cognee 设置页。',
+        eventsTitle: '观测日志',
+        eventsEmpty: '暂无观测事件。探针运行或点击「立即体检」后，这里会出现分层探测记录。',
+        saved: '已保存',
+        justNow: '刚刚',
+        minAgo: '{n} 分钟前',
+        toastDown: '记忆「{name}」失联（已确认）',
+        toastRecovered: '记忆「{name}」已恢复',
+        toastDegraded: '记忆「{name}」部分异常',
+      },
+      en: {
+        panelTitle: 'Memory',
+        panelDesc: 'Layered health observability for the cognee / tdai memories: probe detail, checks, tiers and events.',
+        aggregateLabel: 'Aggregate',
+        aggregateHealthy: 'Healthy',
+        aggregateDegraded: 'Degraded',
+        aggregateDown: 'Down',
+        offline: 'Offline',
+        providerCognee: 'Cognee memory',
+        providerTdai: 'T-D.A.I memory',
+        statusHealthy: 'Healthy',
+        statusDegraded: 'Degraded',
+        statusDown: 'Down',
+        statusUnknown: 'Unknown',
+        checkNow: 'Check now',
+        checking: 'Checking…',
+        checkFailed: 'Check request failed',
+        lastCheck: 'Last check',
+        lastOk: 'Last OK',
+        lastError: 'Last error',
+        none: '—',
+        enabled: 'Enabled',
+        tier: 'Probe tier',
+        tierOff: 'Off',
+        tierEco: 'Eco (30 min)',
+        tierStandard: 'Standard (10 min)',
+        tierFrequent: 'Frequent (5 min)',
+        tierSaved: 'Saved',
+        tdaiBaseUrl: 'Base URL',
+        tdaiServiceId: 'Service ID',
+        tdaiConversationId: 'Conversation ID',
+        configSaveFailed: 'Failed to save config',
+        cogneeBaseUrl: 'Base URL',
+        cogneeDataset: 'Dataset',
+        cogneeApiKey: 'API Key',
+        cogneeReadonlyHint: 'Cognee endpoint and credentials are read-only in M1. Edit them on the Cognee settings page.',
+        eventsTitle: 'Event log',
+        eventsEmpty: 'No events yet. Probes or a manual check will show layered results here.',
+        saved: 'Saved',
+        justNow: 'just now',
+        minAgo: '{n} min ago',
+        toastDown: 'Memory "{name}" lost (confirmed)',
+        toastRecovered: 'Memory "{name}" recovered',
+        toastDegraded: 'Memory "{name}" degraded',
+      },
     }
 
-    /* ================= 图标 ================= */
+    /* ================= 主题对比度守卫 =================
+     * 策略照搬 mcp-connectors：插件文字按所在表面实际亮度自动取近白/近黑；
+     * 语义色达标(≥4.5:1)时保留原色，否则自动色兜底。变量前缀 --mhy-。
+     * 表面 → 变量：--mhy-fg-<s> / -fg2- / -fg3- / -line- / -line2- / -<sem>-<s>。 */
+
+    /** 解析浏览器计算样式 / 十六进制颜色；非颜色返回 null。 */
+    function parseCssColor(input) {
+      if (typeof input !== 'string') return null
+      const s = input.trim().toLowerCase()
+      const hex = s.match(/^#([0-9a-f]{3,8})$/)
+      if (hex) {
+        const v = hex[1]
+        if (v.length === 3 || v.length === 4) {
+          const [r, g, b, a = 'f'] = v.split('')
+          return [parseInt(r + r, 16), parseInt(g + g, 16), parseInt(b + b, 16), parseInt(a + a, 16) / 255]
+        }
+        if (v.length === 6 || v.length === 8) {
+          return [
+            parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16),
+            v.length === 8 ? parseInt(v.slice(6, 8), 16) / 255 : 1,
+          ]
+        }
+        return null
+      }
+      const m = s.match(/^rgba?\(([^)]+)\)$/)
+      if (!m) return null
+      const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number)
+      if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null
+      return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1]
+    }
+
+    /** WCAG 相对亮度（0~1）。 */
+    function relLuminance(rgb) {
+      const lin = (ch) => {
+        const c = ch / 255
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+      }
+      return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+    }
+
+    /** WCAG 对比度（1~21）。 */
+    function contrastRatio(a, b) {
+      const la = relLuminance(a), lb = relLuminance(b)
+      const [hi, lo] = la >= lb ? [la, lb] : [lb, la]
+      return (hi + 0.05) / (lo + 0.05)
+    }
+
+    /** alpha 合成：fg 以自身 alpha 盖在不透明底 bg 上，返回不透明色。 */
+    function mixOver(fg, bg, alpha = fg[3] ?? 1) {
+      const a = Math.min(1, Math.max(0, alpha))
+      const mix = (f, b) => Math.round(f * a + b * (1 - a))
+      return [mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2]), 1]
+    }
+
+    /** 按背景亮度自动取"互斥"前景色：深底 → 近白，浅底 → 近黑（保证 WCAG AA）。 */
+    function pickAutoFg(bg) {
+      const light = [255, 255, 255, 1]
+      const dark = [18, 21, 26, 1]
+      return contrastRatio(light, bg) >= contrastRatio(dark, bg) ? light : dark
+    }
+
+    /** 输出 rgb() 字符串。 */
+    function toCss(rgb) {
+      return `rgb(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])})`
+    }
+
+    const GUARD_SURFACES = {
+      base: '--dsw-alias-bg-base',
+      l1: '--dsw-alias-bg-layer-1',
+      l2: '--dsw-alias-bg-layer-2',
+      ovl: '--dsw-alias-bg-overlay',
+      brand: '--dsw-alias-brand-primary',
+      page: null, // 面板页：运行时从真实 DOM 上溯测量
+    }
+    const GUARD_SEMANTIC = {
+      brand: '--dsw-alias-brand-primary',
+      ok: '--dsw-alias-state-success-primary',
+      warn: '--dsw-alias-state-warn-primary',
+      err: '--dsw-alias-state-error-primary',
+    }
+    const GUARD_TEXT_SURFACES = ['page', 'l1', 'l2', 'ovl']
+    const guardSetVars = new Set()
+    let guardProbeEl = null
+
+    function ensureProbe() {
+      if (guardProbeEl?.isConnected) return guardProbeEl
+      guardProbeEl = document.createElement('div')
+      guardProbeEl.setAttribute('data-mhy-probe', '')
+      Object.assign(guardProbeEl.style, {
+        position: 'fixed', left: '-9999px', top: '-9999px', width: '1px', height: '1px',
+        pointerEvents: 'none', visibility: 'hidden',
+      })
+      document.body.appendChild(guardProbeEl)
+      return guardProbeEl
+    }
+
+    function readTokenColor(tokenName) {
+      try {
+        const probe = ensureProbe()
+        probe.style.background = ''
+        probe.style.background = `var(${tokenName})`
+        const c = parseCssColor(getComputedStyle(probe).backgroundColor)
+        return c && c[3] > 0 ? c : null
+      } catch { return null }
+    }
+
+    function effectiveBgOf(selector) {
+      try {
+        let node = document.querySelector(selector)
+        const layers = []
+        while (node && node.nodeType === 1) {
+          const c = parseCssColor(getComputedStyle(node).backgroundColor)
+          if (c && c[3] > 0) {
+            layers.push(c)
+            if (c[3] >= 1) break
+          }
+          node = node.parentElement
+        }
+        if (!layers.length) return null
+        let bg = layers[layers.length - 1]
+        for (let i = layers.length - 2; i >= 0; i--) bg = mixOver(layers[i], bg)
+        return bg
+      } catch { return null }
+    }
+
+    function applyGuardVars() {
+      if (typeof document === 'undefined') return
+      const root = document.documentElement
+      const setVar = (k, v) => { root.style.setProperty(k, v); guardSetVars.add(k) }
+      const delVar = (k) => { root.style.removeProperty(k); guardSetVars.delete(k) }
+
+      const baseRgb = readTokenColor(GUARD_SURFACES.base) ?? [255, 255, 255, 1]
+      const surfaces = {}
+      for (const [name, token] of Object.entries(GUARD_SURFACES)) {
+        if (token === null) continue
+        const rgb = readTokenColor(token)
+        surfaces[name] = rgb ? mixOver(rgb, baseRgb) : null
+      }
+      const pageLive = effectiveBgOf('.mhy-page')
+        ?? readTokenColor('--dsw-specific-sidebar-fill')
+        ?? baseRgb
+      surfaces.page = mixOver(pageLive, baseRgb)
+
+      if (surfaces.ovl) setVar('--mhy-solid-ovl', toCss(surfaces.ovl)); else delVar('--mhy-solid-ovl')
+
+      for (const [name, rgb] of Object.entries(surfaces)) {
+        const keys = ['fg', 'fg2', 'fg3', 'line', 'line2'].map((k) => `--mhy-${k}-${name}`)
+        if (!rgb) { keys.forEach(delVar); continue }
+        const fg = pickAutoFg(rgb)
+        setVar(keys[0], toCss(fg))
+        setVar(keys[1], toCss(mixOver(fg, rgb, 0.72)))
+        setVar(keys[2], toCss(mixOver(fg, rgb, 0.55)))
+        setVar(keys[3], toCss(mixOver(fg, rgb, 0.22)))
+        setVar(keys[4], toCss(mixOver(fg, rgb, 0.40)))
+      }
+
+      for (const [sem, token] of Object.entries(GUARD_SEMANTIC)) {
+        const semRgb = readTokenColor(token)
+        for (const sname of GUARD_TEXT_SURFACES) {
+          const key = `--mhy-${sem}-${sname}`
+          const surf = surfaces[sname]
+          if (!semRgb || !surf) { delVar(key); continue }
+          setVar(key, contrastRatio(semRgb, surf) >= 4.5 ? toCss(semRgb) : `var(--mhy-fg-${sname})`)
+        }
+      }
+    }
+
+    let guardTimer = null
+    function scheduleGuard() {
+      if (guardTimer != null) return
+      guardTimer = setTimeout(() => { guardTimer = null; applyGuardVars() }, 60)
+    }
+
+    /** apply() 里安装：立即算 + 重试（等 token 注入）+ theme/change 订阅；返回清理函数。 */
+    function installThemeGuard(ctx) {
+      let stopped = false
+      const timers = []
+      const run = () => { if (!stopped) applyGuardVars() }
+      run()
+      for (const d of [150, 500, 1500]) timers.push(setTimeout(run, d))
+      const off = typeof ctx?.on === 'function' ? ctx.on('theme/change', run) : null
+      return () => {
+        stopped = true
+        timers.forEach(clearTimeout)
+        off?.()
+        for (const k of Array.from(guardSetVars)) document.documentElement?.style?.removeProperty(k)
+        guardSetVars.clear()
+        guardProbeEl?.remove()
+        guardProbeEl = null
+      }
+    }
+
+    /* ================= toast（自绘，挂 document.body） ================= */
+
+    let toastBox = null
+    function ensureToastBox() {
+      if (toastBox?.isConnected) return toastBox
+      toastBox = document.createElement('div')
+      toastBox.setAttribute('data-mhy-toasts', '')
+      Object.assign(toastBox.style, {
+        position: 'fixed', right: '18px', bottom: '18px', zIndex: 3000,
+        display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end',
+        pointerEvents: 'none',
+      })
+      document.body.appendChild(toastBox)
+      return toastBox
+    }
+
+    /** 右下角小条 toast：6s 自动消失；仅展示节点（非第二应用根），离开时随 box 一起移除。 */
+    function notify(text) {
+      if (typeof document === 'undefined') return
+      const box = ensureToastBox()
+      const item = document.createElement('div')
+      item.setAttribute('data-mhy-toast', '')
+      item.textContent = String(text ?? '')
+      Object.assign(item.style, {
+        maxWidth: '320px', padding: '9px 14px', borderRadius: '10px', fontSize: '12px',
+        lineHeight: '1.5', pointerEvents: 'auto',
+        background: 'var(--mhy-solid-ovl, var(--dsw-alias-bg-overlay, #fff))',
+        color: 'var(--mhy-fg-ovl, var(--dsw-alias-label-primary, #1f2328))',
+        border: '1px solid var(--mhy-line-ovl, var(--dsw-alias-border-l1, rgba(31,35,40,.15)))',
+        boxShadow: '0 6px 20px rgba(0,0,0,.18)',
+        opacity: '0', transform: 'translateY(6px)', transition: 'opacity .18s, transform .18s',
+      })
+      box.appendChild(item)
+      requestAnimationFrame(() => {
+        item.style.opacity = '1'
+        item.style.transform = 'translateY(0)'
+      })
+      setTimeout(() => {
+        item.style.opacity = '0'
+        item.style.transform = 'translateY(6px)'
+        setTimeout(() => {
+          item.remove()
+          if (toastBox && !toastBox.childElementCount) { toastBox.remove(); toastBox = null }
+        }, 220)
+      }, 6000)
+    }
+
+    /* ================= 状态存储（图标徽标 + 状态迁移 diff） =================
+     * PanelIcon 恒挂（不随面板切换卸载），轮询装在 apply 的 ctx.effect 里，
+     * 数据放这个模块级小 store；页面刷新后 store 归零 → 以当前状态为基线，不补发历史迁移。 */
+
+    const STATUS_STORE = {
+      aggregate: null,
+      offline: false,
+      listeners: new Set(),
+      update(aggregate, offline) {
+        this.aggregate = aggregate ?? null
+        this.offline = Boolean(offline)
+        for (const l of Array.from(this.listeners)) {
+          try { l() } catch { /* 监听者异常不拖垮轮询 */ }
+        }
+      },
+      subscribe(l) { this.listeners.add(l); return () => this.listeners.delete(l) },
+    }
+
+    /** 上一次见到的每 provider 状态（diff 用；只在有基线后才弹 toast，持续同态不重复弹）。 */
+    const lastProviderStatus = new Map()
+
+    /* ================= 插件装配期共享（apply 里赋值） ================= */
+
+    let LOCALE_T = (key) => key
+    let fetchHub = async () => null
+
+    /** 状态迁移 diff：进入 down / 恢复 healthy / 转 degraded 各弹一条；基线前与持续同态不弹。 */
+    function diffAndNotify(providers) {
+      for (const [id, info] of Object.entries(providers ?? {})) {
+        const next = typeof info?.status === 'string' ? info.status : null
+        if (!next) continue
+        const prev = lastProviderStatus.get(id)
+        if (prev && prev !== next) {
+          const key = next === 'down' ? 'toastDown' : next === 'healthy' ? 'toastRecovered' : next === 'degraded' ? 'toastDegraded' : null
+          if (key) notify(LOCALE_T(key, { name: id }))
+        }
+        lastProviderStatus.set(id, next)
+      }
+    }
+
+    /* ================= Host HTTP API ================= */
+
+    async function call(method, path, body) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method,
+        cache: 'no-store',
+        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      let payload = null
+      try { payload = await res.json() } catch { /* ignore */ }
+      if (!res.ok) return { ok: false, error: { message: payload?.error ?? `HTTP ${res.status}` } }
+      return { ok: true, value: payload }
+    }
+
+    /* ================= 小部件 ================= */
+
+    /** 状态点颜色类：healthy 绿 / degraded 黄 / down 红 / 其余（含离线、未知）灰。 */
+    function dotClass(status, offline) {
+      if (offline) return 'mhy-dot-off'
+      if (status === 'healthy') return 'mhy-dot-ok'
+      if (status === 'degraded') return 'mhy-dot-warn'
+      if (status === 'down') return 'mhy-dot-err'
+      return 'mhy-dot-off'
+    }
+
+    /** 时间展示：缺省 "—"；1 分钟内"刚刚"，1 小时内"n 分钟前"，当天 HH:mm，否则 MM-DD HH:mm。 */
+    function fmtTime(value, t, now = Date.now()) {
+      const ms = typeof value === 'number' && Number.isFinite(value) ? value : Date.parse(value)
+      if (!Number.isFinite(ms)) return t('none')
+      const diff = now - ms
+      if (diff >= 0 && diff < 60_000) return t('justNow')
+      if (diff >= 0 && diff < 3_600_000) return t('minAgo', { n: Math.floor(diff / 60_000) })
+      const d = new Date(ms)
+      const p = (n) => String(n).padStart(2, '0')
+      const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
+      const startOfDay = new Date(now); startOfDay.setHours(0, 0, 0, 0)
+      if (ms >= startOfDay.getTime()) return hm
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+    }
+
+    /** 层（L1/L2/L3）明细行：ok true 绿勾 / false 红叉 / '—' 或缺失灰杠 + code + detail 摘要。 */
+    function LayerRow({ label, layer, t }) {
+      const ok = layer?.ok
+      const mark = ok === true ? '✓' : ok === false ? '✕' : '—'
+      const cls = ok === true ? 'mhy-layer-mark-ok' : ok === false ? 'mhy-layer-mark-err' : 'mhy-layer-mark-idle'
+      const summary = [layer?.code != null ? String(layer.code) : '', String(layer?.detail ?? '').trim()]
+        .filter(Boolean).join(' · ')
+      return h('div', { className: 'mhy-layer-row' },
+        h('span', { className: 'mhy-layer-name' }, label),
+        h('span', { className: cls + ' mhy-layer-mark' }, mark),
+        h('span', { className: 'mhy-layer-detail', title: summary }, summary || t('none')),
+        layer?.at != null ? h('span', { className: 'mhy-layer-at' }, fmtTime(layer.at, t)) : null)
+    }
+
+    function Switch({ checked, onChange, title }) {
+      return h('button', {
+        type: 'button', role: 'switch', 'aria-checked': String(checked), title,
+        className: 'mhy-switch' + (checked ? ' mhy-switch-on' : ''),
+        onClick: (e) => { e.stopPropagation(); onChange(!checked) },
+      }, h('span', { className: 'mhy-switch-knob' }))
+    }
+
+    /* ================= 侧栏图标 ================= */
 
     /**
-     * 侧栏图标：与 icon.svg 同一套几何（36 格），但用 currentColor 跟随主题/激活色。
-     * 记忆库（三层盘片）+ 库外关联节点。
+     * 侧栏图标：与 icon.svg 同一套几何（36 格），currentColor 跟随主题/激活色。
+     * 右上角按聚合状态叠徽标圆点：down 红 / degraded 黄 / healthy 与未知无点。
      */
     function PanelIcon({ size = 18, active = false }) {
       const stroke = active ? 'var(--dsw-alias-brand-primary)' : 'currentColor'
       const line = { fill: 'none', stroke, strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' }
       const node = { fill: stroke, stroke: 'none' }
-      return h('svg', {
-        viewBox: '0 0 36 36', width: size, height: size, fill: 'none', 'aria-hidden': true,
-      },
-        h('ellipse', { ...line, cx: 14, cy: 10, rx: 7, ry: 2.8 }),
-        h('path', { ...line, d: 'M7 10v13.5a7 2.8 0 0 0 14 0V10' }),
-        h('path', { ...line, d: 'M7 16.7a7 2.8 0 0 0 14 0' }),
-        h('path', { ...line, strokeWidth: 2.1, d: 'M26.1 23.2 27.84 20.88' }),
-        h('circle', { ...node, cx: 24.6, cy: 25.2, r: 2.5 }),
-        h('circle', { ...node, cx: 28.8, cy: 19.6, r: 1.6 }),
-      )
+      const [badge, setBadge] = useState(() => STATUS_STORE.aggregate)
+      useEffect(() => STATUS_STORE.subscribe(() => setBadge(STATUS_STORE.aggregate)), [])
+      const dot = badge === 'down' ? 'mhy-badge-err' : badge === 'degraded' ? 'mhy-badge-warn' : null
+      return h('span', { className: 'mhy-icon-wrap', style: { position: 'relative', display: 'inline-flex' } },
+        h('svg', {
+          viewBox: '0 0 36 36', width: size, height: size, fill: 'none', 'aria-hidden': true,
+        },
+          h('ellipse', { ...line, cx: 14, cy: 10, rx: 7, ry: 2.8 }),
+          h('path', { ...line, d: 'M7 10v13.5a7 2.8 0 0 0 14 0V10' }),
+          h('path', { ...line, d: 'M7 16.7a7 2.8 0 0 0 14 0' }),
+          h('path', { ...line, strokeWidth: 2.1, d: 'M26.1 23.2 27.84 20.88' }),
+          h('circle', { ...node, cx: 24.6, cy: 25.2, r: 2.5 }),
+          h('circle', { ...node, cx: 28.8, cy: 19.6, r: 1.6 })),
+        dot ? h('span', { className: 'mhy-badge ' + dot }) : null)
     }
 
-    /* ================= 面板页（M1 占位） ================= */
+    /* ================= 面板页 ================= */
 
-    const PAGE = {
-      display: 'flex', flexDirection: 'column', gap: 16,
-      padding: '32px 40px', boxSizing: 'border-box', height: '100%', overflow: 'auto',
-      color: 'var(--dsw-alias-label-primary)',
-    }
-    const TITLE = { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 600 }
-    const DESC = { margin: 0, fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-secondary)' }
-    const CARD = {
-      border: '1px solid var(--dsw-alias-border-l2)',
-      borderRadius: 12,
-      padding: '16px 18px',
-      background: 'var(--dsw-alias-bg-layer-1)',
-      display: 'flex', flexDirection: 'column', gap: 6,
-      maxWidth: 620,
-    }
-    const EYEBROW = { margin: 0, fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }
-    const BODY = { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' }
-
+    /**
+     * PanelPage：挂载期间 3s 轮询 /status/detail（React useEffect 清理定时器与
+     * visibilitychange 监听）；轮询失败静默置 offline（灰点），不弹错误。
+     */
     function PanelPage({ t }) {
-      return h('div', { style: PAGE },
-        h('div', null,
-          h('h2', { style: TITLE }, '记忆连接器（M1）'),
-          h('p', { style: DESC }, '观测版占位页：随后在这里分层展示 cognee / tdai 两套记忆的健康状态。')),
-        h('div', { style: CARD },
-          h('p', { style: EYEBROW }, t('panelTitle')),
-          h('p', { style: BODY }, '面板骨架已就绪：探针、状态机与 HTTP 路由将在后续任务接入。')))
+      const [snap, setSnap] = useState(null)
+      const [offline, setOffline] = useState(false)
+      const [config, setConfig] = useState(null)   // GET /config 的 { hub, cognee }
+      const [checking, setChecking] = useState({}) // providerId -> true 深检进行中
+      const [configMsg, setConfigMsg] = useState('')
+
+      const refresh = useCallback(async () => {
+        const r = await fetchHub(true)
+        if (r) { setSnap(r.snapshot); setOffline(false) } else { setOffline(true) }
+      }, [])
+
+      // 3s 轮询 + visibilitychange→visible 立即刷新；卸载时全部清理。
+      useEffect(() => {
+        refresh()
+        const timer = setInterval(refresh, 3000)
+        const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+        document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+        }
+      }, [refresh])
+
+      // 配置只在挂载时拉一次；增删改走 POST 后局部刷新。
+      useEffect(() => {
+        call('GET', '/config').then((r) => { if (r.ok) setConfig(r.value) }).catch(() => {})
+      }, [])
+
+      const providers = snap?.providers ?? {}
+
+      const runCheck = async (id) => {
+        if (checking[id]) return
+        setChecking((c) => ({ ...c, [id]: true }))
+        try {
+          const r = await call('POST', '/check', { provider: id })
+          if (r.ok) setSnap((s) => ({ ...(s ?? {}), providers: { ...(s?.providers ?? {}), ...(r.value?.providers ?? {}) } }))
+        } catch { /* 静默：状态点由轮询反映 */ }
+        setChecking((c) => ({ ...c, [id]: false }))
+        refresh()
+      }
+
+      const saveConfig = async (patch) => {
+        setConfigMsg('')
+        const r = await call('POST', '/config', { hub: { providers: patch } })
+        if (!r.ok) { setConfigMsg(t('configSaveFailed')); return false }
+        setConfig((c) => ({ ...(c ?? {}), hub: { ...(c?.hub ?? {}), ...(r.value?.hub ?? {}) } }))
+        return true
+      }
+
+      const aggregate = offline ? null : snap?.aggregate
+      const events = Array.isArray(snap?.events) ? snap.events : []
+
+      return h('div', { className: 'mhy-page' },
+        h(Style, null),
+        h('div', { className: 'mhy-page-head' },
+          h('div', null,
+            h('h2', { className: 'mhy-page-title' }, t('panelTitle')),
+            h('p', { className: 'mhy-page-desc' }, t('panelDesc'))),
+          h('div', { className: 'mhy-aggregate' },
+            h('span', { className: 'mhy-aggregate-label' }, t('aggregateLabel')),
+            h('span', { className: 'mhy-dot ' + dotClass(aggregate, offline) }),
+            h('span', null, offline ? t('offline')
+              : aggregate === 'healthy' ? t('aggregateHealthy')
+              : aggregate === 'degraded' ? t('aggregateDegraded')
+              : aggregate === 'down' ? t('aggregateDown') : t('offline')))),
+        configMsg ? h('div', { className: 'mhy-config-msg' }, configMsg) : null,
+        h('div', { className: 'mhy-cards' },
+          h(ProviderCard, { id: 'cognee', info: providers.cognee, t, cfg: config?.hub?.providers?.cognee, cogneeInfo: config?.cognee, offline, checking: Boolean(checking.cognee), onCheck: runCheck, onSave: saveConfig }),
+          h(ProviderCard, { id: 'tdai', info: providers.tdai, t, cfg: config?.hub?.providers?.tdai, offline, checking: Boolean(checking.tdai), onCheck: runCheck, onSave: saveConfig })),
+        h('div', { className: 'mhy-events' },
+          h('h3', { className: 'mhy-events-title' }, t('eventsTitle')),
+          events.length === 0
+            ? h('div', { className: 'mhy-events-empty' }, t('eventsEmpty'))
+            : h('div', { className: 'mhy-event-list' }, events.map((ev, i) => h('div', { className: 'mhy-event-row', key: i },
+                h('span', { className: 'mhy-event-at' }, fmtTime(ev?.at, t)),
+                h('span', { className: 'mhy-event-provider' }, ev?.providerId || t('none')),
+                h('span', { className: 'mhy-event-name' }, ev?.event || t('none')),
+                h('span', { className: 'mhy-event-detail', title: String(ev?.detail ?? '') }, String(ev?.detail ?? '').trim() || t('none')))))))
+    }
+
+    /** provider 卡片：状态点 + L1/L2/L3 + 时间/错误 + 体检按钮 + 启用开关 + 频率档。 */
+    function ProviderCard({ id, info, t, cfg, cogneeInfo, offline, checking, onCheck, onSave }) {
+      const status = offline ? null : info?.status
+      const layers = info?.layers ?? {}
+      const enabled = cfg?.enabled !== false
+      const tier = typeof cfg?.tier === 'string' ? cfg.tier : 'standard'
+      const tiers = ['off', 'eco', 'standard', 'frequent']
+
+      // tdai 可编辑字段草稿：配置加载后回填；失焦保存。
+      const [draft, setDraft] = useState(null)
+      useEffect(() => {
+        setDraft({
+          baseUrl: cfg?.baseUrl ?? '',
+          serviceId: cfg?.serviceId ?? '',
+          conversationId: cfg?.conversationId ?? '',
+        })
+      }, [cfg?.baseUrl, cfg?.serviceId, cfg?.conversationId])
+      const saveField = (field) => async () => {
+        if (!draft) return
+        if (String(draft[field] ?? '') === String(cfg?.[field] ?? '')) return
+        const okDone = await onSave({ [id]: { [field]: draft[field] } })
+        if (okDone) { setConfigFlash(t('saved')); } else setDraft({ ...draft, [field]: cfg?.[field] ?? '' })
+      }
+      const [flash, setConfigFlash] = useState('')
+      useEffect(() => {
+        if (!flash) return
+        const timer = setTimeout(() => setConfigFlash(''), 2000)
+        return () => clearTimeout(timer)
+      }, [flash])
+
+      const setTier = async (next) => {
+        if (next === tier) return
+        const okDone = await onSave({ [id]: { tier: next } })
+        if (okDone) setConfigFlash(t('tierSaved'))
+      }
+      const toggleEnabled = async (next) => {
+        const okDone = await onSave({ [id]: { enabled: next } })
+        if (okDone) setConfigFlash(t('saved'))
+      }
+
+      return h('div', { className: 'mhy-card' + (enabled ? '' : ' mhy-card-off') },
+        h('div', { className: 'mhy-card-head' },
+          h('span', { className: 'mhy-dot ' + dotClass(status, offline) }),
+          h('span', { className: 'mhy-card-title' }, t(id === 'cognee' ? 'providerCognee' : 'providerTdai')),
+          h('span', { className: 'mhy-card-status-text' },
+            offline ? t('offline')
+              : status === 'healthy' ? t('statusHealthy')
+              : status === 'degraded' ? t('statusDegraded')
+              : status === 'down' ? t('statusDown') : t('statusUnknown')),
+          h('button', {
+            type: 'button', className: 'mhy-btn', disabled: checking,
+            onClick: () => onCheck(id),
+          }, checking ? t('checking') : t('checkNow')),
+          h(Switch, { checked: enabled, onChange: toggleEnabled, title: t('enabled') })),
+        flash ? h('div', { className: 'mhy-card-flash' }, flash) : null,
+        info?.lastError ? h('div', { className: 'mhy-card-error', title: String(info.lastError) }, `${t('lastError')}: ${String(info.lastError)}`) : null,
+        h('div', { className: 'mhy-layers' },
+          h(LayerRow, { label: 'L1', layer: layers.L1, t }),
+          h(LayerRow, { label: 'L2', layer: layers.L2, t }),
+          h(LayerRow, { label: 'L3', layer: layers.L3, t })),
+        h('div', { className: 'mhy-card-times' },
+          h('span', null, `${t('lastCheck')}: ${fmtTime(info?.lastCheckAt, t)}`),
+          h('span', null, `${t('lastOk')}: ${fmtTime(info?.lastOkAt, t)}`)),
+        h('div', { className: 'mhy-card-config' },
+          h('label', { className: 'mhy-field' },
+            h('span', { className: 'mhy-field-label' }, t('tier')),
+            h('select', {
+              className: 'mhy-select', value: tier,
+              onChange: (e) => setTier(e.target.value),
+            }, tiers.map((v) => h('option', { key: v, value: v },
+              t(v === 'off' ? 'tierOff' : v === 'eco' ? 'tierEco' : v === 'standard' ? 'tierStandard' : 'tierFrequent'))))),
+          id === 'tdai'
+            ? h(React.Fragment, null,
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('tdaiBaseUrl')),
+                  h('input', {
+                    className: 'mhy-input', value: draft?.baseUrl ?? '',
+                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
+                    onBlur: saveField('baseUrl'),
+                  })),
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('tdaiServiceId')),
+                  h('input', {
+                    className: 'mhy-input', value: draft?.serviceId ?? '',
+                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), serviceId: e.target.value })),
+                    onBlur: saveField('serviceId'),
+                  })),
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('tdaiConversationId')),
+                  h('input', {
+                    className: 'mhy-input', value: draft?.conversationId ?? '',
+                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), conversationId: e.target.value })),
+                    onBlur: saveField('conversationId'),
+                  })))
+            : h(React.Fragment, null,
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('cogneeBaseUrl')),
+                  h('input', { className: 'mhy-input', value: cogneeInfo?.baseUrl ?? '', disabled: true, readOnly: true })),
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('cogneeDataset')),
+                  h('input', { className: 'mhy-input', value: cogneeInfo?.datasetName ?? '', disabled: true, readOnly: true })),
+                h('label', { className: 'mhy-field' },
+                  h('span', { className: 'mhy-field-label' }, t('cogneeApiKey')),
+                  h('input', { className: 'mhy-input', value: cogneeInfo?.apiKeyHint || '—', disabled: true, readOnly: true })),
+                h('div', { className: 'mhy-hint' }, t('cogneeReadonlyHint')))))
+    }
+
+    /* ================= 样式（守卫变量优先，主题 token 兜底，硬编码保底） ================= */
+
+    const STYLE_TEXT = `
+.mhy-page{display:flex;flex-direction:column;gap:12px;height:100%;overflow:auto;padding:20px 24px;box-sizing:border-box;color:var(--mhy-fg-page, var(--dsw-alias-label-primary, #1f2328))}
+.mhy-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.mhy-page-title{margin:0;font-size:18px;font-weight:600}
+.mhy-page-desc{margin:4px 0 0;font-size:12px;color:var(--mhy-fg2-page, var(--dsw-alias-label-secondary, #57606a))}
+.mhy-aggregate{display:flex;align-items:center;gap:8px;font-size:13px;flex:none}
+.mhy-aggregate-label{color:var(--mhy-fg3-page, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
+.mhy-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;box-shadow:0 0 0 1px var(--mhy-line-page, var(--dsw-alias-border-l1, rgba(31,35,40,.15)))}
+.mhy-dot-ok{background:var(--dsw-alias-state-success-primary, #1a7f37)}
+.mhy-dot-warn{background:var(--dsw-alias-state-warn-primary, #9a6700)}
+.mhy-dot-err{background:var(--dsw-alias-state-error-primary, #cf222e)}
+.mhy-dot-off{background:var(--dsw-alias-state-idle-primary, #8c959f)}
+.mhy-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.mhy-card{background:var(--dsw-alias-bg-layer-1, #ffffff);border:1px solid var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.mhy-card-off{opacity:.55}
+.mhy-card-head{display:flex;align-items:center;gap:8px}
+.mhy-card-title{font-weight:600;font-size:14px;flex:1;min-width:0}
+.mhy-card-status-text{font-size:12px;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
+.mhy-card-flash{font-size:11px;color:var(--mhy-ok-l1, var(--dsw-alias-state-success-primary, #1a7f37))}
+.mhy-card-error{font-size:12px;color:var(--mhy-err-l1, var(--dsw-alias-state-error-primary, #cf222e));word-break:break-all;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mhy-layers{display:flex;flex-direction:column;gap:4px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
+.mhy-layer-row{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
+.mhy-layer-name{flex:none;font-family:monospace;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
+.mhy-layer-mark{flex:none;width:14px;text-align:center;font-weight:600}
+.mhy-layer-mark-ok{color:var(--mhy-ok-l1, var(--dsw-alias-state-success-primary, #1a7f37))}
+.mhy-layer-mark-err{color:var(--mhy-err-l1, var(--dsw-alias-state-error-primary, #cf222e))}
+.mhy-layer-mark-idle{color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)))}
+.mhy-layer-detail{flex:1;min-width:0;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mhy-layer-at{flex:none;font-size:11px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-variant-numeric:tabular-nums}
+.mhy-card-times{display:flex;gap:14px;font-size:11px;color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-variant-numeric:tabular-nums}
+.mhy-card-config{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
+.mhy-field{display:flex;flex-direction:column;gap:4px;font-size:12px}
+.mhy-field-label{color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
+.mhy-input,.mhy-select{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;width:100%;box-sizing:border-box}
+.mhy-input:disabled{opacity:.6;cursor:not-allowed}
+.mhy-select{cursor:pointer}
+.mhy-switch{width:32px;height:18px;border-radius:9px;border:1px solid var(--mhy-line2-l2, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12));position:relative;cursor:pointer;padding:0;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);flex:none}
+.mhy-switch-knob{position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--mhy-fg2-l2, var(--dsw-alias-label-secondary, #57606a));box-shadow:0 1px 2px rgba(0,0,0,.35);transition:left .15s,background .15s}
+.mhy-switch-on{background:var(--dsw-alias-brand-primary, #0969da);border-color:var(--dsw-alias-brand-primary, #0969da)}
+.mhy-switch-on .mhy-switch-knob{left:15px;background:var(--mhy-fg-brand, #ffffff)}
+.mhy-btn{border:1px solid var(--mhy-line2-l1, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-layer-1, #ffffff);color:var(--mhy-fg-l1, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:5px 12px;font-size:12px;cursor:pointer;flex:none}
+.mhy-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12))}
+.mhy-btn:disabled{opacity:.5;cursor:default}
+.mhy-hint{font-size:11px;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
+.mhy-config-msg{font-size:12px;color:var(--mhy-err-page, var(--dsw-alias-state-error-primary, #cf222e))}
+.mhy-events{display:flex;flex-direction:column;gap:6px}
+.mhy-events-title{margin:0;font-size:14px;font-weight:600}
+.mhy-events-empty{font-size:12px;color:var(--mhy-fg3-page, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));padding:14px;border:1px dashed var(--mhy-line-page, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px}
+.mhy-event-list{display:flex;flex-direction:column;max-height:260px;overflow:auto;border:1px solid var(--mhy-line-page, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px}
+.mhy-event-row{display:flex;align-items:center;gap:10px;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--mhy-line-page, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));min-width:0}
+.mhy-event-row:last-child{border-bottom:none}
+.mhy-event-at{flex:none;color:var(--mhy-fg3-page, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));font-variant-numeric:tabular-nums}
+.mhy-event-provider{flex:none;font-family:monospace;color:var(--mhy-brand-page, var(--dsw-alias-brand-primary, #0969da))}
+.mhy-event-name{flex:none;font-weight:600}
+.mhy-event-detail{flex:1;min-width:0;color:var(--mhy-fg2-page, var(--dsw-alias-label-secondary, #57606a));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mhy-icon-wrap{position:relative;display:inline-flex}
+.mhy-badge{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;pointer-events:none}
+.mhy-badge-err{background:var(--dsw-alias-state-error-primary, #cf222e)}
+.mhy-badge-warn{background:var(--dsw-alias-state-warn-primary, #9a6700)}
+`.trim()
+
+    function Style() {
+      // 挂载时机正好可测量 page 表面（.mhy-page 已入 DOM），补一次守卫计算
+      useEffect(() => { scheduleGuard() }, [])
+      return h('style', { key: 'mhy-style' }, STYLE_TEXT)
     }
 
     /* ================= 插件装配 ================= */
@@ -85,13 +757,50 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, DICTS), NS + ': locale')
+        ctx.effect(() => ctx.locale.register(NS, DICTS), NS)
+        // 主题对比度守卫：注入 --mhy-* 变量并随 theme/change 重算
+        ctx.effect(() => installThemeGuard(ctx), NS + ': theme guard')
 
-        const t = (key) => {
+        const t = (key, params) => {
           const snap = ctx.locale?.getLocale?.() ?? { id: 'zh' }
           const dict = DICTS[snap.id] ?? DICTS.zh
-          return dict[key] ?? key
+          let text = dict[key] ?? key
+          if (params) {
+            for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v))
+          }
+          return text
         }
+        LOCALE_T = t
+
+        /**
+         * 轮询一次状态：detail=true 拉 /status/detail（含 events），否则 /status（轻量）。
+         * 成功 → 更新 store + 状态迁移 diff；失败 → store 置离线（灰点），静默。
+         */
+        fetchHub = async (detail) => {
+          const r = await call('GET', detail ? '/status/detail' : '/status').catch(() => null)
+          if (!r || !r.ok || !r.value || typeof r.value !== 'object') {
+            STATUS_STORE.update(null, true)
+            return null
+          }
+          STATUS_STORE.update(r.value.aggregate, false)
+          diffAndNotify(r.value.providers)
+          return { snapshot: r.value }
+        }
+
+        // PanelIcon 恒挂：30s 轮询 /status + visibilitychange 立即刷新，
+        // 定时器与监听器都在 ctx.effect 的清理函数里回收。
+        ctx.effect(() => {
+          fetchHub(false)
+          const timer = setInterval(() => { fetchHub(false) }, 30_000)
+          const onVisible = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') fetchHub(false)
+          }
+          document.addEventListener('visibilitychange', onVisible)
+          return () => {
+            clearInterval(timer)
+            document.removeEventListener('visibilitychange', onVisible)
+          }
+        }, NS + ': status polling')
 
         // 侧边栏图标（点击 → layout.selectPanel(PANEL_ID) → main 面板）
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
@@ -99,7 +808,7 @@ window.__ModuleLoader__.load({
           PanelIcon,
         )), NS + ': panel icon')
 
-        // 中央面板页
+        // 中央面板页（挂载期间 3s 轮询在组件 useEffect 内，随卸载清理）
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
           { name: 'main', key: PANEL_ID, locale: NS },
           () => h(PanelPage, { t }),
