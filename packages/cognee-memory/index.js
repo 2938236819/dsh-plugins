@@ -81,6 +81,10 @@ export function createCogneeClient(options = {}) {
   const writeTimeoutMs = toPositiveInt(options.writeTimeoutMs, 30000)
   const cognifyTimeoutMs = toPositiveInt(options.cognifyTimeoutMs, 600000)
   const maxChars = toPositiveInt(options.maxChars, 400)
+  const autoCognify = options.autoCognify !== false
+  const cognifyCooldownMs = toPositiveInt(options.cognifyCooldownMs, 300000) // 默认 5 分钟
+  let lastCognifyAt = 0
+  let cognifyInFlight = false
 
   let cachedKey = options.apiKey ? String(options.apiKey).trim() : ''
 
@@ -129,7 +133,17 @@ export function createCogneeClient(options = {}) {
       },
       timeoutMs,
     )
-    if (!res.ok) throw new Error(`Cognee search 失败: HTTP ${res.status}`)
+    if (!res.ok) {
+      // 数据集存在但还没 cognify 时，Cognee 返回 404 + NoDataError。
+      // 对「自动召回」来说这不是错误，只是暂时没有可检索内容。
+      if (res.status === 404) {
+        const detail = await res.json().catch(() => ({}))
+        const message = String(detail?.detail ?? '')
+        if (message.includes('No searchable memory') || message.includes('NoDataError')) return []
+        throw new Error(`Cognee search 失败: ${message || 'HTTP 404'}`)
+      }
+      throw new Error(`Cognee search 失败: HTTP ${res.status}`)
+    }
     const data = await res.json()
     const list = Array.isArray(data) ? data : []
     return list
@@ -149,6 +163,10 @@ export function createCogneeClient(options = {}) {
       writeTimeoutMs,
     )
     if (!res.ok) throw new Error(`Cognee add 失败: HTTP ${res.status}`)
+
+    // add 只完成切片入库，数据集仍需 cognify 才有可检索的知识图谱。
+    // 这里按冷却时间在后台补一次，避免「写进去了却永远搜不到」。
+    maybeCognify()
     return res.json().catch(() => ({}))
   }
 
@@ -165,6 +183,19 @@ export function createCogneeClient(options = {}) {
     )
     if (!res.ok) throw new Error(`Cognee cognify 失败: HTTP ${res.status}`)
     return res.json().catch(() => ({}))
+  }
+
+  /** 按冷却时间在后台触发一次 cognify（不阻塞调用方、不并发重复跑）。 */
+  function maybeCognify() {
+    if (!autoCognify || cognifyInFlight) return
+    if (Date.now() - lastCognifyAt < cognifyCooldownMs) return
+    cognifyInFlight = true
+    lastCognifyAt = Date.now()
+    void cognify()
+      .catch(() => {})
+      .finally(() => {
+        cognifyInFlight = false
+      })
   }
 
   /** 把命中片段拼成注入块，总长不超过 maxChars。 */
@@ -234,7 +265,7 @@ export function apply(ctx, config = {}) {
     const stateFor = (session) => {
       let state = sessionStates.get(session)
       if (!state) {
-        state = { messages: [] }
+        state = { messages: [], lastAssistant: '' }
         sessionStates.set(session, state)
       }
       return state
@@ -244,18 +275,23 @@ export function apply(ctx, config = {}) {
       try {
         const type = event?.type
         if (type === 'turn/start') {
-          stateFor(session).messages = []
+          const fresh = stateFor(session)
+          fresh.messages = []
+          fresh.lastAssistant = ''
           return
         }
         if (type === 'user/message' || type === 'assistant/message') {
           const payload = type === 'assistant/message' ? (event.data?.message ?? event.data) : event.data
           if (type === 'user/message' && payload?.source?.kind && payload.source.kind !== 'user') return
           const text = extractText(payload).trim()
-          if (text) {
-            stateFor(session).messages.push({
-              role: type === 'user/message' ? '用户' : '助手',
-              text,
-            })
+          if (!text) return
+          const state = stateFor(session)
+          if (type === 'user/message') {
+            state.messages.push({ role: '用户', text })
+          } else {
+            // 一轮里助手可能有多条消息（工具调用之间的旁白），只保留最后一条：
+            // 那才是这一轮真正的回答，前面的过程叙述写进记忆只会变成噪声。
+            state.lastAssistant = text
           }
           return
         }
@@ -263,10 +299,13 @@ export function apply(ctx, config = {}) {
 
         const state = stateFor(session)
         const messages = state.messages
+        const lastAssistant = state.lastAssistant
         state.messages = []
+        state.lastAssistant = ''
         const reason = event.data?.reason?.kind
         if (reason && reason !== 'completed') return
 
+        if (lastAssistant) messages.push({ role: '助手', text: lastAssistant })
         const conversation = messages.map((message) => `${message.role}：${message.text}`).join('\n')
         if (conversation.length < minCaptureChars) return
 
@@ -316,7 +355,9 @@ export function apply(ctx, config = {}) {
           if (!query) return '请提供检索词。'
           const limit = toPositiveInt(args?.limit, 3)
           const snippets = await client.search(query, limit, 60000)
-          if (snippets.length === 0) return 'Cognee 中没有找到相关内容。'
+          if (snippets.length === 0) {
+            return `Cognee 中没有找到相关内容（数据集「${client.datasetName}」可能还没有 cognify 建图，可调用 cognee_cognify）。`
+          }
           return snippets
             .map((snippet, index) => `${index + 1}. ${snippet.replace(/\s+/g, ' ').trim()}`)
             .join('\n\n')

@@ -28,6 +28,8 @@
         topK: 3               # 召回几条
         maxChars: 400         # 注入多少字（超出截断）
         timeoutMs: 3000       # 召回超时，超时就不注入、不阻塞对话
+        autoCognify: true           # add 之后按冷却自动补 cognify（否则永远搜不到）
+        cognifyCooldownMs: 300000   # 冷却 5 分钟，避免每轮都烧 LLM
         searchType: CHUNKS    # CHUNKS 纯向量快；GRAPH_COMPLETION 走 LLM 慢
 ```
 
@@ -49,6 +51,16 @@ curl -X POST http://localhost:8000/api/v1/auth/api-keys \
 # 把返回的 key 写入文件
 printf '%s' '<key>' > ~/.dsh/cognee-api-key && chmod 600 ~/.dsh/cognee-api-key
 ```
+
+## 两个实测踩到的坑（已在 0.1.1 修复）
+
+1. **`add` 不等于可检索**：Cognee 要求数据集先 `cognify` 建图，否则 search 返回
+   `404 NoDataError: its knowledge graph is empty; run cognify`。插件现在把这种 404
+   当成「空结果」而不是错误，并在 `add` 之后按冷却时间（默认 5 分钟）后台补一次 cognify。
+2. **一轮里助手有多条消息**（工具调用之间的旁白），全存进去会让记忆变成过程噪声。
+   现在只保留本轮**最后一条**助手消息，即真正的回答。
+
+> 宿主插件不走 HMR，改完代码必须重启 DSH。
 
 ## 设计取舍
 
