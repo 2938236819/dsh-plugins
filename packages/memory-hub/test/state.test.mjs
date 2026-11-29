@@ -1,0 +1,526 @@
+/**
+ * Task 3 状态机 + 事件存储钉死测试。
+ * 用例分组对应 brief 语义：迁移矩阵 / L1+L2 判定 / 200 条滚动截断 /
+ * state.json roundtrip / 写盘失败不抛出 / snapshot 形状。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  DEFAULT_EVENTS_FILE,
+  DEFAULT_MAX_EVENTS,
+  DEFAULT_STATE_FILE,
+  aggregateStatus,
+  createHealthState,
+} from '../state.js'
+
+/* ================= 桩与工具 ================= */
+
+function probeOk(layer, extra = {}) {
+  return { ok: true, code: 'ok', layer, detail: '', latencyMs: 3, ...extra }
+}
+
+function probeFail(layer, extra = {}) {
+  return {
+    ok: false,
+    code: 'unreachable',
+    layer,
+    detail: 'connect ECONNREFUSED 127.0.0.1',
+    latencyMs: 3,
+    ...extra,
+  }
+}
+
+async function withTmpDir(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-t3-'))
+  try {
+    return await run({
+      dir,
+      stateFile: join(dir, 'state.json'),
+      eventsFile: join(dir, 'events.jsonl'),
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+function collectTransitions(state) {
+  const seen = []
+  const off = state.onTransition((event) => seen.push(event))
+  return { seen, off }
+}
+
+async function readLines(path) {
+  const raw = await readFile(path, 'utf8')
+  return raw.split('\n').filter((line) => line.trim() !== '')
+}
+
+/* ================= 默认常量 ================= */
+
+test('默认存储：~/.dsh/memory-hub/{state.json,events.jsonl}，maxEvents=200', () => {
+  assert.equal(DEFAULT_MAX_EVENTS, 200)
+  assert.ok(DEFAULT_STATE_FILE.endsWith(join('.dsh', 'memory-hub', 'state.json')))
+  assert.ok(DEFAULT_EVENTS_FILE.endsWith(join('.dsh', 'memory-hub', 'events.jsonl')))
+})
+
+/* ================= aggregateStatus 纯函数 ================= */
+
+test('aggregateStatus：任一 down ⇒ down；任一 degraded ⇒ degraded；否则 healthy', () => {
+  assert.equal(aggregateStatus({}), 'healthy')
+  assert.equal(
+    aggregateStatus({ cognee: { status: 'healthy' }, tdai: { status: 'healthy' } }),
+    'healthy',
+  )
+  assert.equal(
+    aggregateStatus({ cognee: { status: 'healthy' }, tdai: { status: 'degraded' } }),
+    'degraded',
+  )
+  assert.equal(
+    aggregateStatus({ cognee: { status: 'down' }, tdai: { status: 'degraded' } }),
+    'down',
+  )
+  // 容忍调用方传裸字符串、非法状态值（不能被它们带偏）
+  assert.equal(aggregateStatus({ cognee: 'down' }), 'down')
+  assert.equal(aggregateStatus({ cognee: { status: 'weird' } }), 'healthy')
+  assert.equal(aggregateStatus(null), 'healthy')
+})
+
+/* ================= L1 + L2 判定 ================= */
+
+test('markProbe：L1+L2 全 ok ⇒ healthy，分层明细带 code/at/detail', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 1000)
+  assert.equal(state.getStatus().providers.cognee.status, 'healthy')
+  assert.equal(state.getStatus().providers.cognee.lastCheckAt, 1000)
+  assert.equal(state.getStatus().providers.cognee.lastOkAt, 1000)
+
+  state.markProbe('cognee', probeOk('L2', { code: 'no-data', detail: 'NoDataError' }), 2000)
+  const status = state.getStatus()
+  assert.equal(status.providers.cognee.status, 'healthy')
+  assert.equal(status.aggregate, 'healthy')
+  assert.deepEqual(status.providers.cognee.layers.L1, {
+    ok: true,
+    code: 'ok',
+    at: 1000,
+    detail: '',
+  })
+  assert.deepEqual(status.providers.cognee.layers.L2, {
+    ok: true,
+    code: 'no-data',
+    at: 2000,
+    detail: 'NoDataError',
+  })
+  assert.equal(status.providers.cognee.lastCheckAt, 2000)
+})
+
+test('markProbe：L2 失败 ⇒ down（任一 layer !ok 即 down，不需两层都失败）', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 1000)
+  state.markProbe('cognee', probeFail('L2', { code: 'timeout', detail: 'aborted' }), 2000)
+
+  const status = state.getStatus()
+  assert.equal(status.providers.cognee.status, 'down')
+  assert.equal(status.aggregate, 'down')
+  assert.equal(status.providers.cognee.layers.L1.ok, true)
+  assert.equal(status.providers.cognee.layers.L2.ok, false)
+  assert.equal(status.providers.cognee.lastCheckAt, 2000)
+  assert.equal(status.providers.cognee.lastOkAt, 1000)
+  assert.match(status.providers.cognee.lastError, /timeout/)
+})
+
+test('markProbe：L1 失败 ⇒ down；只有一层成功也算 healthy（未探测层不判失败）', () => {
+  const state = createHealthState()
+  state.markProbe('tdai', probeFail('L1', { code: 'auth', detail: '401' }), 500)
+  assert.equal(state.getStatus().providers.tdai.status, 'down')
+  assert.match(state.getStatus().providers.tdai.lastError, /401/)
+
+  const fresh = createHealthState()
+  fresh.markProbe('tdai', probeOk('L1'), 600)
+  assert.equal(fresh.getStatus().providers.tdai.status, 'healthy')
+})
+
+test('markProbe：L3 不参与 M1 判定，固定显示 ok:"—" 且忽略其结果', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 1000)
+  state.markProbe('cognee', probeOk('L2'), 2000)
+  state.markProbe('cognee', probeFail('L3', { code: 'server', detail: 'L3 boom' }), 3000)
+
+  const status = state.getStatus()
+  assert.equal(status.providers.cognee.status, 'healthy')
+  assert.equal(status.providers.cognee.layers.L3.ok, '—')
+  assert.equal(status.providers.cognee.lastCheckAt, 2000, 'L3 结果整条忽略，不推进检查时间')
+})
+
+test('未探测过的层显示 —（L1/L2/L3 统一渲染契约）', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 1000)
+  const layers = state.getStatus().providers.cognee.layers
+  assert.equal(layers.L1.ok, true)
+  assert.equal(layers.L2.ok, '—')
+  assert.equal(layers.L3.ok, '—')
+  assert.equal(layers.L2.code, null)
+  assert.equal(layers.L2.at, null)
+  assert.equal(layers.L2.detail, '')
+})
+
+test('markProbe：provider 之间互相独立，聚合取最差', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 1000)
+  state.markProbe('tdai', probeFail('L1'), 1100)
+
+  const status = state.getStatus()
+  assert.equal(status.providers.cognee.status, 'healthy')
+  assert.equal(status.providers.tdai.status, 'down')
+  assert.equal(status.aggregate, 'down')
+})
+
+test('markProbe：结果缺省字段归一化（layer 缺省按 L1，不产生 undefined）', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', { ok: false }, 700)
+  const entry = state.getStatus().providers.cognee
+  assert.equal(entry.layers.L1.ok, false)
+  assert.equal(entry.layers.L1.code, null)
+  assert.equal(entry.layers.L1.detail, '')
+  assert.equal(entry.layers.L1.at, 700)
+  assert.equal(typeof entry.lastError, 'string')
+  assert.notEqual(entry.lastError, '')
+})
+
+test('markProbe：at 缺省取当前时间（毫秒）', () => {
+  const state = createHealthState()
+  const before = Date.now()
+  state.markProbe('cognee', probeOk('L1'))
+  const entry = state.getStatus().providers.cognee
+  assert.equal(typeof entry.lastCheckAt, 'number')
+  assert.ok(entry.lastCheckAt >= before)
+  assert.ok(entry.lastCheckAt <= Date.now())
+})
+
+test('markProbe：空 providerId 视为编程错误 ⇒ TypeError', () => {
+  const state = createHealthState()
+  assert.throws(() => state.markProbe('', probeOk('L1')), TypeError)
+  assert.throws(() => state.markProbe(undefined, probeOk('L1')), TypeError)
+})
+
+/* ================= 迁移矩阵 ================= */
+
+test('迁移矩阵：healthy→down 一次、down 期间重复失败不再触发、down→healthy 一次 recover', () => {
+  const state = createHealthState()
+  const { seen } = collectTransitions(state)
+
+  state.markProbe('cognee', probeOk('L1'), 100)
+  state.markProbe('cognee', probeOk('L2'), 200)
+  assert.equal(seen.length, 0, 'healthy→healthy 不触发迁移')
+
+  state.markProbe('cognee', probeFail('L2', { code: 'timeout', detail: 'aborted' }), 300)
+  assert.equal(seen.length, 1)
+  assert.deepEqual(seen[0], {
+    providerId: 'cognee',
+    from: 'healthy',
+    to: 'down',
+    at: 300,
+    detail: 'L2 timeout aborted',
+  })
+
+  // down 期间重复失败：同一故障的重复测量，不得重复发迁移事件
+  state.markProbe('cognee', probeFail('L2'), 400)
+  state.markProbe('cognee', probeFail('L1'), 500)
+  state.markProbe('cognee', probeFail('L2', { code: 'unreachable' }), 600)
+  assert.equal(seen.length, 1, 'down→down 不触发')
+
+  // 单层恢复但另一层仍是失败态 ⇒ 仍 down，不发事件
+  state.markProbe('cognee', probeOk('L1'), 700)
+  assert.equal(seen.length, 1)
+  assert.equal(state.getStatus().providers.cognee.status, 'down')
+
+  state.markProbe('cognee', probeOk('L2'), 800)
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].from, 'down')
+  assert.equal(seen[1].to, 'healthy')
+  assert.equal(seen[1].at, 800)
+})
+
+test('markDegraded：healthy→degraded 一次；重复 markDegraded 不触发；degraded→healthy 为 recover', () => {
+  const state = createHealthState()
+  const { seen } = collectTransitions(state)
+
+  state.markProbe('cognee', probeOk('L1'), 100)
+  state.markDegraded('cognee', 'L3 未确认')
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded')
+  assert.equal(state.getStatus().providers.cognee.lastError, 'L3 未确认')
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].from, 'healthy')
+  assert.equal(seen[0].to, 'degraded')
+  assert.equal(seen[0].detail, 'L3 未确认')
+
+  state.markDegraded('cognee', 'L3 仍未确认')
+  assert.equal(seen.length, 1, 'degraded→degraded 不触发')
+
+  state.markProbe('cognee', probeOk('L1'), 900)
+  assert.equal(state.getStatus().providers.cognee.status, 'healthy')
+  assert.equal(state.getStatus().providers.cognee.lastError, null)
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].to, 'healthy')
+})
+
+test('down→degraded→healthy 每次迁移各触发一次', () => {
+  const state = createHealthState()
+  const { seen } = collectTransitions(state)
+
+  state.markProbe('tdai', probeFail('L1'), 100)
+  state.markDegraded('tdai', '部分异常')
+  state.markProbe('tdai', probeOk('L1'), 300)
+
+  assert.deepEqual(
+    seen.map((event) => [event.from, event.to]),
+    [
+      ['healthy', 'down'],
+      ['down', 'degraded'],
+      ['degraded', 'healthy'],
+    ],
+  )
+})
+
+test('onTransition：取消订阅生效且幂等；监听器抛错不污染状态机与其他监听器', () => {
+  const state = createHealthState()
+  const calls = []
+  const offFirst = state.onTransition(() => calls.push('first'))
+  state.onTransition(() => {
+    throw new Error('listener boom')
+  })
+  state.onTransition(() => calls.push('third'))
+
+  offFirst()
+  offFirst() // 幂等
+  assert.throws(() => state.onTransition('not-a-function'), TypeError)
+
+  assert.doesNotThrow(() => state.markProbe('cognee', probeFail('L1'), 100))
+  assert.deepEqual(calls, ['third'])
+  assert.equal(state.getStatus().providers.cognee.status, 'down')
+})
+
+/* ================= 事件存储 ================= */
+
+test('appendEvent：形状 {providerId,event,detail,at} 原样落盘/读回', async () => {
+  const state = createHealthState()
+  const returned = await state.appendEvent({
+    providerId: 'tdai',
+    event: 'check',
+    detail: 'ok',
+    at: 42,
+  })
+  assert.deepEqual(returned, { providerId: 'tdai', event: 'check', detail: 'ok', at: 42 })
+
+  const events = await state.readEvents()
+  assert.equal(events.length, 1)
+  assert.deepEqual(events[0], { providerId: 'tdai', event: 'check', detail: 'ok', at: 42 })
+})
+
+test('事件日志：markProbe 记 probe 行，迁移记 down/recover 行，快照倒序', async () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 100)
+  state.markProbe('cognee', probeFail('L2'), 200)
+  state.markProbe('cognee', probeOk('L2'), 300)
+
+  const events = await state.readEvents()
+  assert.deepEqual(
+    events.map((event) => event.event),
+    ['probe', 'probe', 'down', 'probe', 'recover'],
+  )
+  assert.ok(events.every((event) => event.providerId === 'cognee'))
+  assert.equal(events[0].layer, 'L1')
+  assert.equal(events[0].ok, true)
+  assert.equal(events[2].detail, 'L2 unreachable connect ECONNREFUSED 127.0.0.1')
+
+  const snapshot = state.snapshot()
+  assert.equal(snapshot.events.length, 5)
+  assert.equal(snapshot.events[0].event, 'recover', 'snapshot.events 为倒序（最新在前）')
+})
+
+test('事件滚动：注入 maxEvents=3，append 5 条后文件与内存都只剩最后 3 条', async () => {
+  await withTmpDir(async ({ eventsFile }) => {
+    const state = createHealthState({ eventsFile, maxEvents: 3 })
+    for (const at of [1, 2, 3, 4, 5]) {
+      await state.appendEvent({ providerId: 'cognee', event: 'tick', detail: String(at), at })
+    }
+
+    const events = await state.readEvents()
+    assert.deepEqual(
+      events.map((event) => event.at),
+      [3, 4, 5],
+    )
+    const lines = await readLines(eventsFile)
+    assert.equal(lines.length, 3, 'append 超过 maxEvents 后重写文件截断')
+    assert.equal(JSON.parse(lines[2]).at, 5)
+  })
+})
+
+test('事件滚动：默认 200 条上限，append 205 条后文件只剩 200 行（最旧 5 条被丢弃）', async () => {
+  await withTmpDir(async ({ eventsFile }) => {
+    const state = createHealthState({ eventsFile })
+    for (let at = 1; at <= 205; at += 1) {
+      await state.appendEvent({ providerId: 'cognee', event: 'tick', detail: String(at), at })
+    }
+
+    const events = await state.readEvents()
+    assert.equal(events.length, 200)
+    assert.equal(events[0].at, 6)
+    assert.equal(events[199].at, 205)
+
+    const lines = await readLines(eventsFile)
+    assert.equal(lines.length, 200)
+  })
+})
+
+test('readEvents：新实例构造期从 events.jsonl 恢复历史（重启后日志不丢）', async () => {
+  await withTmpDir(async ({ eventsFile }) => {
+    const first = createHealthState({ eventsFile })
+    await first.appendEvent({ providerId: 'cognee', event: 'check', detail: 'a', at: 10 })
+    await first.appendEvent({ providerId: 'tdai', event: 'check', detail: 'b', at: 20 })
+
+    const second = createHealthState({ eventsFile })
+    const events = await second.readEvents()
+    assert.equal(events.length, 2)
+    assert.deepEqual(
+      events.map((event) => event.at),
+      [10, 20],
+    )
+    assert.equal(second.snapshot().events[0].at, 20)
+  })
+})
+
+/* ================= state.json 存取 ================= */
+
+test('state.json roundtrip：saveState 落盘 → 新实例构造即恢复状态', async () => {
+  await withTmpDir(async ({ stateFile }) => {
+    const first = createHealthState({ stateFile })
+    first.markProbe('cognee', probeOk('L1'), 1000)
+    first.markProbe('cognee', probeFail('L2', { code: 'server', detail: 'HTTP 500' }), 2000)
+
+    assert.equal(await first.saveState(), true)
+    const raw = JSON.parse(await readFile(stateFile, 'utf8'))
+    assert.equal(raw.providers.cognee.status, 'down')
+    assert.equal(raw.providers.cognee.layers.L2.code, 'server')
+
+    const second = createHealthState({ stateFile })
+    const status = second.getStatus()
+    assert.equal(status.providers.cognee.status, 'down')
+    assert.equal(status.providers.cognee.lastCheckAt, 2000)
+    assert.equal(status.providers.cognee.lastOkAt, 1000)
+    assert.equal(status.providers.cognee.layers.L1.ok, true)
+    assert.equal(status.providers.cognee.layers.L2.ok, false)
+    assert.equal(status.providers.cognee.layers.L3.ok, '—')
+    assert.match(status.providers.cognee.lastError, /HTTP 500/)
+    assert.equal(status.aggregate, 'down')
+  })
+})
+
+test('loadState：显式重载返回 true；文件缺失/损坏不抛出、返回 false', async () => {
+  await withTmpDir(async ({ stateFile }) => {
+    const missing = createHealthState({ stateFile })
+    assert.equal(await missing.loadState(), false)
+    assert.deepEqual(missing.getStatus().providers, {})
+
+    await writeFile(stateFile, '{ 这不是 JSON', 'utf8')
+    const corrupt = createHealthState({ stateFile })
+    assert.deepEqual(corrupt.getStatus().providers, {})
+    assert.equal(await corrupt.loadState(), false)
+
+    await writeFile(
+      stateFile,
+      JSON.stringify({
+        version: 1,
+        providers: {
+          tdai: {
+            status: 'down',
+            lastCheckAt: 7,
+            lastOkAt: null,
+            lastError: 'auth: 401',
+            layers: { L1: { ok: false, code: 'auth', at: 7, detail: '401' } },
+          },
+        },
+      }),
+      'utf8',
+    )
+    const reloaded = createHealthState({ stateFile })
+    assert.equal(await reloaded.loadState(), true)
+    const entry = reloaded.getStatus().providers.tdai
+    assert.equal(entry.status, 'down')
+    assert.equal(entry.layers.L1.code, 'auth')
+    assert.equal(entry.layers.L2.ok, '—', '缺失分层补默认值')
+    assert.equal(entry.layers.L3.ok, '—')
+  })
+})
+
+test('saveState 写盘抛错不向上抛（父路径是普通文件），状态机降级内存态继续可用', async () => {
+  await withTmpDir(async ({ dir }) => {
+    const blocker = join(dir, 'blocker')
+    await writeFile(blocker, 'not a directory', 'utf8')
+
+    const state = createHealthState({
+      stateFile: join(blocker, 'state.json'),
+      eventsFile: join(blocker, 'events.jsonl'),
+    })
+
+    assert.equal(await state.saveState(), false)
+    assert.equal(await state.loadState(), false)
+
+    await assert.doesNotReject(async () => {
+      state.markProbe('cognee', probeOk('L1'), 100)
+      state.markDegraded('tdai', '部分异常')
+      await state.appendEvent({ providerId: 'cognee', event: 'check', detail: '', at: 200 })
+    })
+
+    // 内存态仍然完整
+    assert.equal(state.getStatus().providers.cognee.status, 'healthy')
+    assert.equal(state.getStatus().providers.tdai.status, 'degraded')
+    assert.equal(state.getStatus().aggregate, 'degraded')
+    const events = await state.readEvents()
+    assert.ok(events.length >= 1)
+  })
+})
+
+test('纯内存态：不传 opts 时不落盘，saveState/loadState 返回 false，事件仍可用', async () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 100)
+  await state.appendEvent({ providerId: 'cognee', event: 'check', detail: '', at: 200 })
+
+  assert.equal(await state.saveState(), false)
+  assert.equal(await state.loadState(), false)
+  assert.equal((await state.readEvents()).length, 2)
+  assert.equal(state.getStatus().providers.cognee.lastOkAt, 100)
+})
+
+/* ================= 形状与副本 ================= */
+
+test('getStatus 返回副本：外部改写不污染内部状态', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 100)
+
+  const status = state.getStatus()
+  status.providers.cognee.status = 'down'
+  status.providers.cognee.layers.L1.ok = false
+  status.aggregate = 'down'
+  status.providers.injected = { status: 'down' }
+
+  const again = state.getStatus()
+  assert.equal(again.providers.cognee.status, 'healthy')
+  assert.equal(again.providers.cognee.layers.L1.ok, true)
+  assert.equal(again.aggregate, 'healthy')
+  assert.equal(again.providers.injected, undefined)
+})
+
+test('snapshot 形状：getStatus() 全量 + events', () => {
+  const state = createHealthState()
+  state.markProbe('cognee', probeOk('L1'), 100)
+  state.markProbe('cognee', probeFail('L2'), 200)
+
+  const snapshot = state.snapshot()
+  assert.deepEqual(Object.keys(snapshot).sort(), ['aggregate', 'events', 'providers'])
+  assert.equal(snapshot.aggregate, 'down')
+  assert.equal(snapshot.providers.cognee.status, 'down')
+  assert.ok(Array.isArray(snapshot.events))
+  assert.ok(snapshot.events.length > 0)
+})
