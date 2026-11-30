@@ -101,23 +101,52 @@ cognee 连接参数在 M1 **只读**：探针每次重读 `~/.dsh/cognee-memory.
 | 重启 tdai 后 9s | 首次深检 L2 瞬时 `fetch failed`（上游预热窗口，如实上报） |
 | 再 5s | 自愈 `healthy`，无需人工干预 |
 | `GET /memory-hub/config` | 只返回 apiKey 掩码，无明文 |
-| 全包测试 | 84 项通过（`node --test packages/memory-hub/test/*.test.mjs`） |
+| 全包测试 | 153 项通过（`npm test`；M1 时点为 84，M2/M3 增至 153） |
+
+## M2 验收记录（写入必达，真实事故演练）
+
+2026-11-30 实测：`docker stop cognee` 注入停机故障，停机期间真实对话一轮：
+
+| 剧本 | 结果 |
+|---|---|
+| 停机期间 turn/end 捕获 | 旧版会静默丢；队列 **WAL 落盘接住**（`~/.dsh/cognee-memory-queue/cognee.jsonl` 出现待补写条目） |
+| 面板 | cognee 卡变红 + 观测日志记录 `down` / 补写事件 |
+| `docker start cognee`（15s healthy） | 队列退避重试链自动补写 → **WAL 清零**，cognee 日志 `POST /api/v1/add 200` |
+| 深检 | cognee 恢复 `healthy`，聚合回绿 |
+
+## tdai 服务端事件记录（2026-11-30，非本插件缺陷，插件如实上报）
+
+| 时间线 | 事件 | 处置 |
+|---|---|---|
+| ~12:29 | 用户在面板误填 Bearer key → tdai 全部请求 401「信封无效」 | 清空 `tdai.apiKey` 即恢复该层（UI 暂无法清 key，走 API 清空；M1.1 改进项） |
+| ~12:34 | `start-proxy.sh` 重启 tdai 栈（config.yaml 再生成） | **proxy-state 绑定存储被清**：仅剩新会话绑定，旧会话绑定丢失 |
+| 12:29 起 | memory-bridge 对 `session-2398637f…` 40101「cannot derive identity」；其它会话正常；全部容器重启无效 | 根因：元数据按实例分库，桥实例库 `tdai_metadata_memory-bridge` 被重建为空库（真实身份数据在 `tdai_metadata_default`） |
+| 修复 | 停 proxy → `VACUUM INTO` 把 default 实例身份数据复制到桥实例库（空库备份 `.bak-empty-20261130`）→ 起 proxy | 桥接请求恢复 200，面板回绿 |
+| 13:49 起 | **MiniMax Token Plan 额度耗尽**（错误码 2056，已失败 1905+ 次）——tdai 的 L2 记忆抽取/技能提取全停 | 待充值/升级后自动恢复；主链路注入与 L0 记录不受影响 |
+
+**运维备注（绑定丢失恢复法）**：若 `start-proxy.sh` 重启栈后面板 tdai 显示「未启用（无会话身份）」以外的失联，检查 proxy 容器内
+`/home/app/.memory-tencentdb/proxy-state/nottl/default/<sessionId>/binding.json` 是否存在；丢失时按 schema 手工重建（字段值可从 proxy 日志的 `tdai-recorder:write-l0` 行取），无需重启 proxy（桥按请求实时读文件）。
 
 ## M3 验收记录
 
-**真机校准中。** L3 回读已随本分支交付（引擎、状态机、面板渲染均已实现并有单测覆盖），
-真机联动验收数据（真实对话一轮 → 120s/180s 后两 provider L3 状态、连续 miss 置 `down` 的实测延迟等）
-待真机校准完成后补录，此处不预填结论。
+2026-11-30 真机校准实测：
+
+| 剧本 | 结果 |
+|---|---|
+| cognee L3（120s 回读） | 真实对话后 **`confirmed` 命中片段（返回 1 条）**——写入→指纹→回读→命中全链路闭环 |
+| tdai L3（180s 回读） | 首轮暴露会话身份污染（子代理会话覆盖 `activeSessionId`）→ 修复为**限定产生指纹的会话**；proxy 绑定恢复后待真实会话再验证 |
+| cognee 近重复对话 | cognee 内容去重会合并相似条目（日志 `already indexed and will not be embedded again`）→ L3 诚实显示 `miss` ⇒ **degraded（永不因 L3 自降 down，down 只由 L1/L2 判定）** |
+| tdai no-session | 不覆盖 L3 已知结果（保持 confirmed/—），只记观测事件 |
 
 ## 路线图
 
-- **M2 必达版**：cognee 写入必达队列（WAL + 指数退避 + 恢复自动补写），配置源统一到 hub。
-- **M3 打磨**：L3 真实生效的回读校验（写入指纹延迟回读）+ 面板 L3 状态渲染（✓ 已确认落库 /
-  ✳ 未检索到 / — 未启用）——**已随本分支交付**；真机验收数据待校准后补入上面的验收记录。
-- 终审后的 polish 项：按评审清单逐条处理。
+- ~~M2 必达版~~：**已随本分支交付**（队列 + captureRetry 回滚开关）。
+- ~~M3 L3 回读~~：**已随本分支交付**（引擎 + 面板渲染 + 会话限定）。
+- 后续 polish：频率下拉键盘逐档提交；tdai.apiKey 的 UI 清空入口；locale parity 单测；state 测试 tmp-dir 偶发 flake（rm 与异步写盘竞态，1/24）。
 
 ## 已知小问题
 
 - 频率下拉里用键盘方向键会逐档提交（终态正确，只是每档都发一次保存）；
-  tdai 的 `conversationId` 配置字段暂为死配置（探针身份恒取运行时会话 id，
-  取不到时用 `memory-hub-probe`）。
+- tdai `apiKey` 的 UI 无法清除已存 key（空=不改；清空需 `POST /config {hub:{providers:{tdai:{apiKey:''}}}}`）；
+- tdai 探针身份自动取活跃会话——多会话并行时以最后活跃者为准；
+- 详见上方「tdai 服务端事件记录」与「运维备注」。
