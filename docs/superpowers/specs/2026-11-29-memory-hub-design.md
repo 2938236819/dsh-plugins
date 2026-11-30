@@ -123,7 +123,7 @@
 - 连接参数：`baseUrl`（默认 **`http://localhost:8096`**，不再用容器 IP——见 §15 环境事实）、`serviceId`（默认 `default`）、`conversationId`（~~探针用当前活跃会话 id；取不到时用固定探针标识 `memory-hub-probe`~~ **Ruling 2026-11-29 作废**：proxy 拒绝未初始化会话（401 session not initialized），固定 id 被实证否定；探针身份 = 运行时跟踪的活跃会话 id，无活跃会话时 L2 返回 `no-session` ⇒ degraded）。
 - 请求头：`x-tdai-service-id` + `x-conversation-id`，与现有 memory-bridge 用法一致。
 - L1+L2 合并探针：`POST /memory-bridge/v3/atomic/search` body `{query:'cognee', limit:1}`；能连上且信封 `code===0` 即 L1+L2 通过（该调用同时穿过 proxy → memory-core → 向量检索，一次探活覆盖全链路）。
-- L3 回读（M3，hub 统一实现，M2 后动工）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹**与该轮会话 id**，默认 180s 后 `POST /memory-bridge/v3/conversation/search` **限定在该会话内**查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。**Ruling 2026-11-30（真机校准修订）**：回读必须携带产生指纹的那个会话 id——proxy 的会话身份按会话隔离，跨会话借用身份会被拒（实测 401 session not initialized）。
+- L3 回读（M3，hub 统一实现，M2 后动工）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹**与该轮会话 id**，默认 180s 后 `POST /memory-bridge/v3/conversation/search` **限定在该会话内**查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。**Ruling 2026-11-30（真机校准修订）**：回读必须携带产生指纹的那个会话 id——proxy 的会话身份按会话隔离，跨会话借用身份会被拒（实测 401 session not initialized）。**Ruling 2026-11-30 二次校准**：memory-core 的 BM25 索引对刚写入内容有构建滞后（实测写入 180s 后未命中、稍后可命中）→ tdai 首次未命中后 90s 自动重试一次，仍 miss 才记 degraded。
 - **能力边界（面板固定文案）**：tdai 异常期间的新记忆本插件无法补写（写路径在 harness 主链路），只能提示尽快检查 tdai 服务。
 
 ## 7. 调度与防误报
