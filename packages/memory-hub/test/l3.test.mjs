@@ -28,6 +28,14 @@ function manualTimers() {
     get size() {
       return pending.size
     },
+    /** 触发最早的一个定时器（重试链分步验证用）。 */
+    async fireNext() {
+      if (pending.size === 0) return
+      const t = [...pending][0]
+      pending.delete(t)
+      t.fn()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    },
     async fireAll() {
       while (pending.size > 0) {
         const t = [...pending][0]
@@ -372,5 +380,124 @@ test('recordTurn 未带会话 id ⇒ verifyLastWrite 收到空会话身份（由
   const info = state.getStatus().providers.tdai
   assert.equal(info.layers.L3.ok, '—')
   assert.equal(info.status, 'healthy')
+  tracker.dispose()
+})
+
+/* ================= miss 重试（spec §6.2 校准：tdai BM25 索引构建滞后） ================= */
+
+function collectTransitions(state) {
+  const seen = []
+  const off = state.onTransition((event) => seen.push(event))
+  return { seen, off }
+}
+
+function makeTracker(mt, state, options, delays = { tdai: 10 }, missRetryDelays = { tdai: 90 }) {
+  return createL3Tracker({
+    state,
+    adapters: { tdai: options.adapter },
+    timers: mt.timers,
+    delays,
+    missRetryDelays,
+    enabledProviders: () => ['tdai'],
+  })
+}
+
+test('tdai 首验 miss → 90s 重试命中 ⇒ confirmed + degraded→healthy 迁移', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  const seen = collectTransitions(state)
+  let result = miss()
+  const calls = []
+  const tracker = makeTracker(mt, state, {
+    adapter: { id: 'tdai', verifyLastWrite: async (fp, sid) => (calls.push([fp, sid]), result) },
+  })
+  tracker.recordTurn('首验未中重试命中的指纹样例', 'sess-r1')
+  await mt.fireNext()
+  assert.equal(state.getStatus().providers.tdai.status, 'degraded', '首验 miss 即 degraded')
+  assert.deepEqual(calls, [['首验未中重试命中的指纹样例', 'sess-r1']])
+  assert.equal(mt.size, 1, 'miss 后挂重试定时器')
+
+  result = confirmed()
+  await mt.fireNext()
+  const info = state.getStatus().providers.tdai
+  assert.equal(info.layers.L3.code, 'confirmed', '重试命中 ⇒ confirmed')
+  assert.equal(info.status, 'healthy')
+  const recover = seen.seen.filter((t) => t.from === 'degraded' && t.to === 'healthy')
+  assert.equal(recover.length, 1, 'degraded→healthy 迁移一次')
+  assert.equal(calls.length, 2, '恰好 verify 两次（首验 + 重试）')
+  tracker.dispose()
+})
+
+test('tdai 首验 miss → 重试仍 miss ⇒ degraded 且只 mark 一次（重试不无限循环）', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  const marks = []
+  const spyState = {
+    markL3: (id, r) => (marks.push(r.code), state.markL3(id, r)),
+  }
+  let calls = 0
+  const tracker = makeTracker(mt, spyState, {
+    adapter: { id: 'tdai', verifyLastWrite: async () => (++calls, miss()) },
+  })
+  tracker.recordTurn('重试仍未命中的指纹样例一二')
+  await mt.fireAll()
+  assert.equal(state.getStatus().providers.tdai.status, 'degraded')
+  assert.equal(marks.length, 2, '恰好 markL3 两次（首验 + 重试），无无限循环')
+  assert.deepEqual(marks, ['miss', 'miss'])
+  assert.equal(calls, 2)
+  assert.equal(mt.size, 0, '重试后不再排新定时器')
+  tracker.dispose()
+})
+
+test('重试等待期间新指纹覆盖 ⇒ 旧重试取消，走新一轮（旧指纹不再 verify）', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  const calls = []
+  const tracker = makeTracker(mt, state, {
+    adapter: { id: 'tdai', verifyLastWrite: async (fp) => (calls.push(fp), miss()) },
+  })
+  tracker.recordTurn('旧指纹会被新轮覆盖的样例', 'sess-r3')
+  await mt.fireNext()
+  assert.equal(mt.size, 1, '重试定时器挂起')
+  tracker.recordTurn('新指纹覆盖后真正生效的样例', 'sess-r3')
+  assert.equal(mt.size, 1, '覆盖后仍只有一轮 pending（旧重试已取消）')
+  await mt.fireNext()
+  assert.deepEqual(calls, ['旧指纹会被新轮覆盖的样例', '新指纹覆盖后真正生效的样例'], '旧指纹的重试不得执行')
+  await mt.fireNext()
+  assert.deepEqual(calls.length, 3, '新指纹自己的重试正常执行')
+  tracker.dispose()
+})
+
+test('dispose 清重试定时器，重试不再执行', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  let calls = 0
+  const tracker = makeTracker(mt, state, {
+    adapter: { id: 'tdai', verifyLastWrite: async () => (++calls, miss()) },
+  })
+  tracker.recordTurn('dispose 清重试定时器的指纹样例')
+  await mt.fireNext()
+  assert.equal(mt.size, 1)
+  tracker.dispose()
+  assert.equal(mt.size, 0)
+  await mt.fireAll()
+  assert.equal(calls, 1, '重试被取消')
+})
+
+test('cognee（未配置 missRetryDelays）miss 后不排重试', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  let calls = 0
+  const tracker = createL3Tracker({
+    state,
+    adapters: { cognee: { id: 'cognee', verifyLastWrite: async () => (++calls, miss()) } },
+    timers: mt.timers,
+    delays: { cognee: 10 },
+    enabledProviders: () => ['cognee'],
+  })
+  tracker.recordTurn('cognee 单次验证即可靠的指纹样例')
+  await mt.fireAll()
+  assert.equal(calls, 1, 'cognee 无重试')
+  assert.equal(mt.size, 0)
   tracker.dispose()
 })
