@@ -143,7 +143,7 @@
 
 ## 8. 写入必达队列（M2，cognee 专用）
 
-- 存储：`~/.dsh/memory-hub/queue/cognee.jsonl`，每行一条 `{id, text, createdAt, attempts, nextAttemptAt, lastError}`；写入前先落盘（WAL 语义），成功后移除。
+- 存储：`~/.dsh/cognee-memory-queue/cognee.jsonl`，每行一条 `{id, text, createdAt, attempts, nextAttemptAt, lastError}`；写入前先落盘（WAL 语义），成功后移除。（11-30 修订：队列归 cognee-memory 所有，见 §4 修订。）
 - 流程：`enqueueWrite('cognee', text)` → 立即尝试 `client.add` → 成功即登记 L3 指纹并从队列移除；失败留在队列，退避 30s → 2m → 10m → 30m（封顶，不放弃、无上限重试）；每次探针由 down 转 healthy 时立即 flush 一轮。
 - cognify 补跑：沿用现有 5 分钟冷却 + 后台触发逻辑，随队列 flush 一并执行，失败只影响图谱质量不影响数据在库。
 - `cognee_remember` 工具与自动捕获的返回文案区分三种：已入库 / 已排队待补写（附队列深度）/ 提交失败（不应出现——入队本身失败才到这级）。
@@ -179,7 +179,7 @@
   config.json       # hub 自身配置：各 provider 启用/探针频率档、tdai 连接参数（bundle config 为默认值层）
   state.json        # 各 provider 最近检查结果、状态机当前值（重启后恢复徽标）
   events.jsonl      # 观测日志（滚动 200 条）
-  queue/cognee.jsonl# 写入必达队列（WAL，M2 启用）
+~/.dsh/cognee-memory-queue/cognee.jsonl# 写入必达队列（WAL，M2 启用；归 cognee-memory 所有，见 §4 修订）
 ~/.dsh/cognee-memory.json   # cognee 连接配置（唯一数据源，M2 起 hub 为唯一读写入口）
 ~/.dsh/cognee-api-key       # cognee 凭据（沿用，不动格式）
 ```

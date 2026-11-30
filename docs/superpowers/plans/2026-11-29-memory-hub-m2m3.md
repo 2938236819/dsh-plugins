@@ -18,7 +18,7 @@
 - **独立可用**：cognee-memory 不依赖 hub 存在（不注册/不注入跨插件服务，不 await hub 路由）；hub 不在 M2 改 cognee-memory 的任何文件（watch 热重载发生在 cognee-memory 包内）。
 - **配置写安全**：hub 写 `~/.dsh/cognee-memory.json` 必须深合并保留未知键（只动 `baseUrl`/`datasetName` 两键）；cognee-memory 的 fs.watch 防抖 300ms + 内容 hash 不变不重载。
 - **L3 引擎铁律**：指纹提取为纯函数并导出；`turn/end` 且 `reason?.kind !== 'completed'` 不记指纹；L3 定时器纳入 ctx.effect 清理；no-session/无指纹窗口绝不阻塞或抛出；L3 探针只读。
-- L3 判定规则：cognee 连续 2 个周期未命中 ⇒ down；tdai 未命中恒 degraded（写路径不在本插件，只能诚实提示）。
+- L3 判定规则：L3 miss 一律 degraded（cognee 去重实测，见 spec §6.1 11-30 修订），down 只由 L1/L2 判定。
 - 每个任务收尾 `npm test` 全绿（当前基线 84 用例）。
 
 ## Review Focus
