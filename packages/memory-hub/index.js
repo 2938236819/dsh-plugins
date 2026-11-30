@@ -47,6 +47,15 @@ export const inject = ['tools', 'webServer']
  */
 let activeSessionId = null
 
+/**
+ * 最近一次 system-prompt/assemble 捕获的会话 id（L3 回读身份回退源）。
+ * 真机 session/event 第一参的 session 对象上取不到 id（恒为空），mock 形状掩盖了这一点；
+ * cognee-memory 实证 context.agent.session 是活的 Session 实例（id 为 "session-<uuid>"，
+ * 正是 tdai proxy 认的格式）。每个会话每轮 assemble 都刷新——多会话时 = 最近活跃会话，
+ * 与 L3「产生指纹的那个会话」语义一致（指纹与身份来自同一轮）。
+ */
+let lastTurnSessionId = null
+
 const TIERS = Object.keys(TIER_INTERVALS_MIN)
 
 /** 已知记忆连接器 id（工具 enum 与 /check 校验共用同一份清单）。 */
@@ -342,13 +351,27 @@ export function apply(ctx, config = {}, options = {}) {
     if (!text) return
     // spec §6.2 修订：回读限定在产生指纹的那个会话——并行会话的 turn 事件
     // 会覆盖「最后活跃会话」，跨会话身份会让 tdai proxy 报 session not initialized。
-    const turnSessionId = session?.id ?? session?.sessionId
+    // 真机 session/event 第一参取不到 id → 回退 system-prompt/assemble 捕获值。
+    const turnSessionId = session?.id ?? session?.sessionId ?? lastTurnSessionId
     try {
       l3Tracker.recordTurn(text, typeof turnSessionId === 'string' ? turnSessionId : undefined)
     } catch {
       // L3 任何异常不得抛入主链路
     }
   }
+
+  /* ---- system-prompt/assemble：捕获最近活跃会话 id（L3 回读身份回退源，waterfall 语义） ---- */
+
+  ctx.on('system-prompt/assemble', async (_input, context, next) => {
+    // 只读捕获，绝不阻塞系统提示组装：整体 try/catch 且必须调用并返回 next()（参照 cognee-memory 写法）。
+    try {
+      const sid = context?.agent?.session?.id ?? context?.agent?.session?.sessionId
+      if (sid) lastTurnSessionId = String(sid)
+    } catch {
+      // 捕获失败静默——组装照常
+    }
+    return await next()
+  })
 
   ctx.on('session/event', (session, event) => {
     try {

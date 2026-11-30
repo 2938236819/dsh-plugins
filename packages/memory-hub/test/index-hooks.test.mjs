@@ -756,3 +756,67 @@ test('诊断日志只对 turn/end 且缺 id 生效：其它事件或已有 id �
   assert.equal(diagnostics().length, 1, 'null session 仍能安全打出 keys=[]')
   assert.deepEqual(diagnostics()[0][1], [])
 })
+
+/* ---------------- system-prompt/assemble 会话 id 捕获（真机 session 对象无 id 的回退源） ---------------- */
+
+test('system-prompt/assemble：捕获 context.agent.session.id 且透传 next 结果', async () => {
+  const l3 = createL3Stub()
+  const scheduler = createSchedulerStub()
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, {}, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+    l3Factory: (deps) => l3.factory(deps),
+  })
+  const assembly = { parts: ['system'] }
+  // mock ctx.emit 只收集 errors 不透传返回值——waterfall 断言直接调 handler
+  const assembleHandler = ctx._handlers.get('system-prompt/assemble')[0]
+  const result = await assembleHandler(
+    { parts: ['user'] },
+    { agent: { session: { id: 'session-abc-123' } } },
+    async () => assembly,
+  )
+  assert.equal(result, assembly, 'waterfall 语义：必须返回 next() 的组装结果')
+
+  // 真机形状：session/event 第一参无 id（恒为空）→ turn/end 回退到捕获值
+  const session = {}
+  await ctx.emit('session/event', session, { type: 'turn/start' })
+  await ctx.emit('session/event', session, { type: 'user/message', data: { content: '回退身份冒烟指纹样例' } })
+  await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.deepEqual(l3.recorded, [['回退身份冒烟指纹样例', 'session-abc-123']], '回退用捕获的会话 id')
+})
+
+test('system-prompt/assemble：context 无会话 id / 打炸均不阻塞且仍返回 next()', async () => {
+  const l3 = createL3Stub()
+  const scheduler = createSchedulerStub()
+  const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+  const ctx = createMockCtx()
+  installStubs(ctx)
+  apply(ctx, {}, {
+    stateFile: join(dir, 'state.json'),
+    eventsFile: join(dir, 'events.jsonl'),
+    configFile: join(dir, 'config.json'),
+    schedulerFactory: () => scheduler,
+    l3Factory: (deps) => l3.factory(deps),
+  })
+  const assembleHandler = ctx._handlers.get('system-prompt/assemble')[0]
+  const badContexts = [undefined, {}, { agent: {} }, { agent: { session: null } }, { agent: { session: { id: '   ' } } }]
+  for (const context of badContexts) {
+    const result = await assembleHandler({}, context, async () => 'assembled')
+    assert.equal(result, 'assembled', '无 id 也必须返回 next() 结果')
+  }
+  // next 抛错时钩子不吞不抛（异常向上冒泡由瀑布框架处理，但捕获 id 的 try 不能阻塞）
+  await assert.rejects(
+    () => assembleHandler({}, { agent: { session: { id: 'x' } } }, async () => { throw new Error('next boom') }),
+    /next boom/,
+    '钩子不得吞掉 next 的异常',
+  )
+  // 此前捕获仍生效（坏 context 不清空 lastTurnSessionId）：session-xyz 从未被捕获过 ⇒ 回退 undefined → no-session 路径不炸
+  const session = {}
+  const errors = await ctx.emit('session/event', session, { type: 'turn/start' })
+  assert.equal(errors.length, 0)
+})
