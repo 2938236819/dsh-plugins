@@ -173,7 +173,7 @@ test('tdai：任何单次 miss ⇒ degraded', async () => {
   tracker.dispose()
 })
 
-test('tdai：no-session → 层记 ok:\'—\'，不计 streak、状态不变', async () => {
+test('tdai：no-session ⇒ 不动 layers.L3（无新信息不覆盖已知真相），只记事件', async () => {
   const mt = manualTimers()
   const state = createHealthState()
   const noSession = { ok: false, code: 'no-session', layer: 'L3', detail: '暂无活跃会话身份' }
@@ -190,7 +190,7 @@ test('tdai：no-session → 层记 ok:\'—\'，不计 streak、状态不变', a
   await mt.fireAll()
   const info = state.getStatus().providers.tdai
   assert.equal(info.layers.L3.ok, '—')
-  assert.equal(info.layers.L3.code, 'no-session')
+  assert.equal(info.layers.L3.code, null, 'no-session 不写入层——初始保持 —/null')
   assert.equal(info.status, 'healthy', 'no-session 不判 degraded')
   tracker.dispose()
 })

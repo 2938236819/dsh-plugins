@@ -633,15 +633,16 @@ test('markL3：confirmed / no-session 清零 streak（miss → confirmed → mis
   state.markL3('cognee', l3Miss())
   assert.equal(state.getStatus().providers.cognee.status, 'degraded', 'streak 已清零，不得 down')
 
-  // no-session 同样不计 streak、不改状态、层显示 '—'
+  // no-session 不动层（保留上次 miss 的已知结果）、不改状态、不参与 streak
   const s2 = createHealthState()
   s2.markL3('cognee', l3Miss())
   s2.markL3('cognee', { ok: false, code: 'no-session', layer: 'L3', detail: '暂无会话身份' })
   const info2 = s2.getStatus().providers.cognee
-  assert.equal(info2.layers.L3.ok, '—', 'no-session 层显示 —')
+  assert.equal(info2.layers.L3.ok, false, 'no-session 不覆盖上次已知结果（仍 miss）')
+  assert.equal(info2.layers.L3.code, 'miss')
   assert.equal(info2.status, 'degraded', 'no-session 不改变状态')
   s2.markL3('cognee', l3Miss())
-  assert.equal(s2.getStatus().providers.cognee.status, 'degraded', 'no-session 未把 streak 推到 2')
+  assert.equal(s2.getStatus().providers.cognee.status, 'degraded', 'miss 序列仍只 degraded')
 })
 
 test('markL3：tdai 任何 miss ⇒ degraded；confirmed ⇒ healthy', () => {
@@ -738,4 +739,32 @@ test('markL3：miss → server → miss ⇒ 仍 degraded（§6.1 修订：L3 不
   const info = state.getStatus().providers.cognee
   assert.equal(info.status, 'degraded', 'L3 任意 miss 序列都只 degraded（down 只由 L1/L2 判定）')
   assert.match(info.lastError, /L3 未检索到/)
+})
+
+test('markL3：confirmed 后再来 no-session ⇒ L3 层保持 confirmed 不被覆盖（只记观测事件）', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    state.markL3('tdai', l3Ok())
+    assert.equal(state.getStatus().providers.tdai.layers.L3.code, 'confirmed')
+    const before = state.getStatus().providers.tdai.layers.L3
+    state.markL3('tdai', { ok: false, code: 'no-session', layer: 'L3', detail: '暂无活跃会话身份，打开任一会话后自动恢复' })
+    const after = state.getStatus().providers.tdai.layers.L3
+    assert.deepEqual({ ok: after.ok, code: after.code, at: after.at, detail: after.detail },
+      { ok: before.ok, code: before.code, at: before.at, detail: before.detail },
+      'no-session 无新信息，层保持已知真相（confirmed 保持绿）')
+    const events = await state.readEvents()
+    const noSessionEvents = events.filter((e) => e.layer === 'L3' && e.code === 'no-session')
+    assert.equal(noSessionEvents.length, 1, '观测事件已记录（可追溯为何未验证）')
+    assert.ok(noSessionEvents[0].detail.includes('暂无活跃会话身份'))
+  })
+})
+
+test('markL3：初始状态收到 no-session ⇒ L3 保持 —，状态不变', () => {
+  const state = createHealthState()
+  state.markL3('tdai', { ok: false, code: 'no-session', layer: 'L3', detail: '暂无活跃会话身份' })
+  const info = state.getStatus().providers.tdai
+  assert.equal(info.layers.L3.ok, '—')
+  assert.equal(info.layers.L3.code, null, '层不写 no-session 值')
+  assert.equal(info.status, 'healthy')
+  assert.equal(info.lastError, null)
 })

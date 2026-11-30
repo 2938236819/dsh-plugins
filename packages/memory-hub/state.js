@@ -469,15 +469,13 @@ export function createHealthState(opts = {}) {
     const source = result && typeof result === 'object' ? result : {}
     const code = source.code ?? null
 
-    // '—' 结果（no-session / unsupported）：记录层但不计 streak、不参与状态判定
-    if (code === 'no-session' || code === 'unsupported') {
-      record.layers.L3 = { ok: UNKNOWN_OK, code, at: testedAt, detail: String(source.detail ?? '') }
-      record.lastCheckAt = testedAt
-      l3Streaks.set(record.id, 0)
+    // no-session（本次无法验证 = 没有新信息）：不动 layers.L3（confirmed 保持绿、'—' 保持灰，
+    // 避免「未初始化会话」的验证覆盖上次已知真相造成面板抖动），只 append 观测事件可追溯。
+    if (code === 'no-session') {
       appendEvent({
         providerId: record.id,
         event: 'l3',
-        detail: probeDetailText(source),
+        detail: probeDetailText(source) || '本次无法验证（无会话身份），保持上次已知结果',
         at: testedAt,
         layer: 'L3',
         ok: UNKNOWN_OK,

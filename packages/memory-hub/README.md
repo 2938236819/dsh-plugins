@@ -50,7 +50,7 @@ L3 回答的是「你真正写进去的那条记忆，能不能被检索回来�
   （`memory-bridge` conversation/search）。指纹命中即 `confirmed`。全程零 LLM，不写任何记忆。
 - **三种显示**（面板 L3 行）：✓ 绿「已确认落库」= 回读命中；✳ 黄「未检索到」= 回读未确认——
   检索成功但没命中指纹（可能尚未 cognify 收敛，也可能写入丢失），或回读请求本身失败；具体原因看行内
-  `code · detail` 摘要。语义后果：cognee 连续 2 次 miss 才置 `down`（单次 miss 与其它失败只 `degraded`，
+  `code · detail` 摘要。语义后果：L3 miss 一律只 `degraded`，不判 `down`（cognee 对近重复对话做内容去重合并，逐字指纹可能永远检索不到——2 连 miss ⇒ down 会持续误报，实测依据见 task-4-report；`down` 只由 L1/L2 判定；其它失败亦只 `degraded`，
   且只有 miss 计入 streak），tdai 单次 miss 即 `degraded`；— 灰「未启用 / 未启用（无会话身份）」=
   该 provider 不支持回读，或还没有活跃会话身份，不计失败、不推进 streak。
   **红只留给 L1/L2 失联**，L3 的「未检索到」不染色成红。
