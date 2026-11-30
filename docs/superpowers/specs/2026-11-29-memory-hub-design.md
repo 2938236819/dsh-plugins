@@ -116,14 +116,14 @@
 - 连接参数：`baseUrl`（默认 `http://localhost:8000`）、`datasetName`、API Key（`~/.dsh/cognee-api-key` 或环境变量 `COGNEE_API_KEY`，请求头 `x-api-key`；**不是 Bearer**——已按现有 `createCogneeClient` 行为核实）。
 - L1：`GET /health`（2xx 即过；连接拒绝/超时 → L1 失败）。
 - L2：`POST /api/v1/search`，body `{query:'memory-hub ping', searchType:'CHUNKS', datasets:[dataset], topK:1, onlyContext:true}`；HTTP 200 或 404(NoDataError) 均判通过；401 → 判"凭证失效"（重读凭据文件一次后仍 401 才判失败，沿用现有 401 重读逻辑）。
-- L3 回读（M3，hub 统一实现，与 tdai 同一引擎）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹，默认 120s 后 `POST /api/v1/search`（CHUNKS）查询该指纹，命中任一片段即确认。回读不命中不直接判红——升 **degraded** 并在日志注明"写入已受理但未检索到（可能待 cognify）"，因为 cognee 的 add 未建图内容 CHUNKS 也可检索（切片入库即入向量），若持续 2 个周期仍未命中才升 down（此时大概率 embedding 或存储故障）。
+- L3 回读（M3，hub 统一实现，与 tdai 同一引擎）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹**与该轮会话 id**，默认 120s 后 `POST /api/v1/search`（CHUNKS）查询该指纹，命中任一片段即确认。**Ruling 2026-11-30（真机校准修订）**：cognee 对近重复对话有内容去重（实测 `1 of 1 chunk(s) are already indexed`——两次相似的风格讨论被合并），逐字回读可能永远 miss，故 **cognee 的 L3 miss ⇒ degraded，永不因 L3 自降 down**（down 只由 L1/L2 判定）；degraded 文案注明"内容可能与近期相似对话合并（cognee 去重）或尚未检索到"。
 
 ### 6.2 tdai 适配器
 
 - 连接参数：`baseUrl`（默认 **`http://localhost:8096`**，不再用容器 IP——见 §15 环境事实）、`serviceId`（默认 `default`）、`conversationId`（~~探针用当前活跃会话 id；取不到时用固定探针标识 `memory-hub-probe`~~ **Ruling 2026-11-29 作废**：proxy 拒绝未初始化会话（401 session not initialized），固定 id 被实证否定；探针身份 = 运行时跟踪的活跃会话 id，无活跃会话时 L2 返回 `no-session` ⇒ degraded）。
 - 请求头：`x-tdai-service-id` + `x-conversation-id`，与现有 memory-bridge 用法一致。
 - L1+L2 合并探针：`POST /memory-bridge/v3/atomic/search` body `{query:'cognee', limit:1}`；能连上且信封 `code===0` 即 L1+L2 通过（该调用同时穿过 proxy → memory-core → 向量检索，一次探活覆盖全链路）。
-- L3 回读（M3，hub 统一实现，M2 后动工）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹，默认 180s 后 `POST /memory-bridge/v3/conversation/search` 查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。
+- L3 回读（M3，hub 统一实现，M2 后动工）：hub 在 `turn/end` 记录本轮用户消息前 24 字规范化指纹**与该轮会话 id**，默认 180s 后 `POST /memory-bridge/v3/conversation/search` **限定在该会话内**查询；命中确认；未命中升 degraded 并注明"tdai 写入由主链路负责，未回读到的轮次可能丢失"。**Ruling 2026-11-30（真机校准修订）**：回读必须携带产生指纹的那个会话 id——proxy 的会话身份按会话隔离，跨会话借用身份会被拒（实测 401 session not initialized）。
 - **能力边界（面板固定文案）**：tdai 异常期间的新记忆本插件无法补写（写路径在 harness 主链路），只能提示尽快检查 tdai 服务。
 
 ## 7. 调度与防误报
