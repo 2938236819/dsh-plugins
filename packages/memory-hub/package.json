@@ -47,6 +47,6 @@
     }
   },
   "scripts": {
-    "test": "node --test test/adapters.test.mjs test/state.test.mjs test/l3.test.mjs test/scheduler.test.mjs test/index-hooks.test.mjs test/client-panel.test.mjs"
+    "test": "node --test test/adapters.test.mjs test/state.test.mjs test/l3.test.mjs test/l3-seam.test.mjs test/scheduler.test.mjs test/index-hooks.test.mjs test/client-panel.test.mjs"
   }
 }

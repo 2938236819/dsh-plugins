@@ -225,7 +225,9 @@ export function apply(ctx, config = {}, options = {}) {
       id: 'tdai',
       probeLight: () => target.probeLight(),
       probeMedium: () => target.probeMedium(),
-      verifyLastWrite: (fingerprint) => target.verifyLastWrite(fingerprint),
+      // sessionId 必须透传（l3.js 调用是 verifyLastWrite(fingerprint, sessionId)）：
+      // 漏传会让 tdai L3 回读收到 undefined → no-session 短路 → L3 永远 '—'（test/l3-seam.test.mjs 钉死）。
+      verifyLastWrite: (fingerprint, sessionId) => target.verifyLastWrite(fingerprint, sessionId),
       retarget,
     }
   }
@@ -356,6 +358,7 @@ export function apply(ctx, config = {}, options = {}) {
 
       // 临时诊断（真机定位用）：turn/end 拿到的 session.id 为空时，打一行会话对象的键名，
       // 看清真实形状后再改属性路径，随后移除本段。独立 try/catch——诊断本身绝不影响对话。
+      // 临时诊断：定位后移除本日志与 test/index-hooks.test.mjs 中「诊断临时日志」两条用例（互相引用，防假锚）。
       if (event?.type === 'turn/end' && !sessionId) {
         try {
           log('warn', 'memory-hub: turn/end 缺会话 id（诊断临时日志）session keys=%j', Object.keys(session ?? {}).slice(0, 20))
