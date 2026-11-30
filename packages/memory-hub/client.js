@@ -56,7 +56,9 @@ window.__ModuleLoader__.load({
         tierEco: '省电（30 分钟）',
         tierStandard: '标准（10 分钟）',
         tierFrequent: '频繁（5 分钟）',
-        tierSaved: '已保存',
+        saveButton: '保存',
+        saveButtonSaving: '保存中…',
+        saveButtonSaved: '已保存 ✓',
         tdaiBaseUrl: '服务地址',
         tdaiServiceId: '服务 ID',
         tdaiAddressLabel: '服务地址（含服务 ID）',
@@ -70,7 +72,7 @@ window.__ModuleLoader__.load({
         cogneeBaseUrl: '服务地址',
         cogneeDataset: '数据集（dataset）',
         cogneeApiKey: 'API Key',
-        cogneeEditableHint: '修改后自动热生效，无需重启。',
+        cogneeEditableHint: '点「保存」后自动热生效，无需重启。',
         eventsTitle: '观测日志',
         eventsEmpty: '暂无观测事件。探针运行或点击「立即体检」后，这里会出现分层探测记录。',
         saved: '已保存',
@@ -112,7 +114,9 @@ window.__ModuleLoader__.load({
         tierEco: 'Eco (30 min)',
         tierStandard: 'Standard (10 min)',
         tierFrequent: 'Frequent (5 min)',
-        tierSaved: 'Saved',
+        saveButton: 'Save',
+        saveButtonSaving: 'Saving…',
+        saveButtonSaved: 'Saved ✓',
         tdaiBaseUrl: 'Base URL',
         tdaiServiceId: 'Service ID',
         tdaiAddressLabel: 'Base URL (with service ID)',
@@ -126,7 +130,7 @@ window.__ModuleLoader__.load({
         cogneeBaseUrl: 'Base URL',
         cogneeDataset: 'Dataset',
         cogneeApiKey: 'API Key',
-        cogneeEditableHint: 'Changes apply automatically via hot reload.',
+        cogneeEditableHint: 'Saved changes apply via hot reload — no restart needed.',
         eventsTitle: 'Event log',
         eventsEmpty: 'No events yet. Probes or a manual check will show layered results here.',
         saved: 'Saved',
@@ -618,7 +622,6 @@ window.__ModuleLoader__.load({
       const [offline, setOffline] = useState(false)
       const [config, setConfig] = useState(null)   // GET /config 的 { hub, cognee }
       const [checking, setChecking] = useState({}) // providerId -> true 深检进行中
-      const [configMsg, setConfigMsg] = useState('')
 
       const refresh = useCallback(async () => {
         const r = await fetchHub(true)
@@ -674,12 +677,11 @@ window.__ModuleLoader__.load({
       }
 
       const saveConfig = async (patch, cogneePatch) => {
-        setConfigMsg('')
         const payload = {}
         if (patch) payload.hub = { providers: patch }
         if (cogneePatch) payload.cognee = cogneePatch
         const r = await call('POST', '/config', payload)
-        if (!r.ok) { setConfigMsg(t('configSaveFailed')); return false }
+        if (!r.ok) return false // 失败反馈由调用方 toast（卡片保存按钮）
         if (cogneePatch) {
           // cognee 连接段落盘后重新拉取：apiKeyHint 掩码与实际值以文件为准。
           call('GET', '/config').then((rr) => { if (rr.ok) setConfig(rr.value) }).catch(() => {})
@@ -705,7 +707,6 @@ window.__ModuleLoader__.load({
               : aggregate === 'healthy' ? t('aggregateHealthy')
               : aggregate === 'degraded' ? t('aggregateDegraded')
               : aggregate === 'down' ? t('aggregateDown') : t('offline')))),
-        configMsg ? h('div', { className: 'mhy-config-msg' }, configMsg) : null,
         h('div', { className: 'mhy-cards' },
           h(ProviderCard, { id: 'cognee', info: providers.cognee, t, cfg: config?.hub?.providers?.cognee, cogneeInfo: config?.cognee, offline, checking: Boolean(checking.cognee), onCheck: runCheck, onSave: saveConfig }),
           h(ProviderCard, { id: 'tdai', info: providers.tdai, t, cfg: config?.hub?.providers?.tdai, offline, checking: Boolean(checking.tdai), onCheck: runCheck, onSave: saveConfig })),
@@ -725,7 +726,6 @@ window.__ModuleLoader__.load({
       const status = offline ? null : info?.status
       const layers = info?.layers ?? {}
       const enabled = cfg?.enabled !== false
-      const tier = typeof cfg?.tier === 'string' ? cfg.tier : 'standard'
       const tierOptions = [
         { value: 'off', label: t('tierOff') },
         { value: 'eco', label: t('tierEco') },
@@ -733,37 +733,94 @@ window.__ModuleLoader__.load({
         { value: 'frequent', label: t('tierFrequent') },
       ]
 
-      // tdai 可编辑字段草稿：配置加载后回填；失焦保存（逐字段 PATCH，不合并字符串）。
-      // apiKey 是只写字段：draft 里永远从空开始，保存成功后清空（服务端只回掩码），
-      // 且回填 effect 不动它，避免刷新配置时抹掉正在输入的内容。
+      // ---- 配置草稿 + 显式「保存」（fix round 3：不再失焦自动保存）----
+      // 输入只改本地草稿；点保存才把该卡片的 diff 一次性 POST 出去。
+      // 启用开关仍是即时提交（显式点击即生效，不需要保存）。
+      const tierServer = typeof cfg?.tier === 'string' ? cfg.tier : 'standard'
+      const [tierDraft, setTierDraft] = useState(tierServer)
+      useEffect(() => { setTierDraft(tierServer) }, [tierServer])
+
+      // 字段级合并回填：服务端值变化时只回填「用户没改过」的字段（lastServer 记基线），
+      // 不覆盖正在输入的内容；apiKey 是只写字段，草稿恒从空开始（服务端只回掩码）。
+      const lastServer = useRef({})
       const [draft, setDraft] = useState(null)
       useEffect(() => {
-        setDraft((d) => ({
-          baseUrl: cfg?.baseUrl ?? '',
-          serviceId: cfg?.serviceId ?? '',
-          apiKey: d?.apiKey ?? '',
-        }))
+        const server = { baseUrl: cfg?.baseUrl ?? '', serviceId: cfg?.serviceId ?? '' }
+        setDraft((d) => {
+          const prev = d ?? {}
+          const next = { ...prev, apiKey: prev.apiKey ?? '' }
+          for (const [field, value] of Object.entries(server)) {
+            if (prev[field] === undefined || prev[field] === lastServer.current[field]) next[field] = value
+          }
+          return next
+        })
+        lastServer.current = server
       }, [cfg?.baseUrl, cfg?.serviceId])
-      const saveField = (field) => async () => {
-        if (!draft) return
-        const value = String(draft[field] ?? '').trim()
-        if (field === 'apiKey') {
-          // 空值 = 不修改（清空请 POST /config 显式 {hub:{providers:{tdai:{apiKey:''}}}}）。
-          if (!value) return
-        } else if (value === String(cfg?.[field] ?? '').trim()) {
-          return
+
+      const lastCogServer = useRef({})
+      const [cogDraft, setCogDraft] = useState(null)
+      useEffect(() => {
+        const server = { baseUrl: cogneeInfo?.baseUrl ?? '', datasetName: cogneeInfo?.datasetName ?? '' }
+        setCogDraft((d) => {
+          const prev = d ?? {}
+          const next = { ...prev, apiKey: prev.apiKey ?? '' }
+          for (const [field, value] of Object.entries(server)) {
+            if (prev[field] === undefined || prev[field] === lastCogServer.current[field]) next[field] = value
+          }
+          return next
+        })
+        lastCogServer.current = server
+      }, [cogneeInfo?.baseUrl, cogneeInfo?.datasetName])
+
+      // 保存态：idle ⇒ saving ⇒ saved（1.5s 后回到 idle，按钮同时恢复 disabled）
+      const [saveState, setSaveState] = useState('idle')
+      useEffect(() => {
+        if (saveState !== 'saved') return
+        const timer = setTimeout(() => setSaveState('idle'), 1500)
+        return () => clearTimeout(timer)
+      }, [saveState])
+
+      // 该卡片的 diff：空值不算改动（apiKey 只写不回显，非空才带上）；频率档并入保存。
+      const trim = (value) => String(value ?? '').trim()
+      const ready = Boolean(id === 'tdai' ? draft : cogDraft)
+      const patch = {}
+      if (ready) {
+        const fields = id === 'tdai' ? ['baseUrl', 'serviceId'] : ['baseUrl', 'datasetName']
+        const mine = id === 'tdai' ? draft : cogDraft
+        const server = id === 'tdai' ? cfg : cogneeInfo
+        for (const field of fields) {
+          if (trim(mine?.[field]) !== trim(server?.[field])) patch[field] = trim(mine?.[field])
         }
-        const okDone = await onSave({ [id]: { [field]: value } })
-        if (field === 'apiKey') {
-          // 明文不留在输入框（无论成败），服务端只回掩码供占位提示。
-          setDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
-          if (okDone) setConfigFlash(t('saved'))
-        } else if (okDone) {
-          setConfigFlash(t('saved'))
+        if (trim(mine?.apiKey)) patch.apiKey = trim(mine.apiKey)
+        if (tierDraft !== tierServer) patch.tier = tierDraft
+      }
+      const dirty = Object.keys(patch).length > 0
+
+      const saveAll = async () => {
+        if (!dirty || saveState !== 'idle') return
+        setSaveState('saving')
+        let okDone = false
+        if (id === 'tdai') {
+          okDone = await onSave({ tdai: patch }, null)
         } else {
-          setDraft((d) => ({ ...(d ?? {}), [field]: String(cfg?.[field] ?? '') }))
+          // cognee 卡：连接段走独立写路径（body.cognee），频率档走 hub 段。
+          const { tier: nextTier, ...cogneePatch } = patch
+          okDone = await onSave(
+            nextTier !== undefined ? { cognee: { tier: nextTier } } : null,
+            Object.keys(cogneePatch).length ? cogneePatch : null,
+          )
+        }
+        if (okDone) {
+          // 明文不留在输入框：已交给服务端（只回掩码）
+          setDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
+          setCogDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
+          setSaveState('saved')
+        } else {
+          setSaveState('idle')
+          notify(t('configSaveFailed'))
         }
       }
+
       const [flash, setConfigFlash] = useState('')
       useEffect(() => {
         if (!flash) return
@@ -771,37 +828,6 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [flash])
 
-      // cognee 可编辑字段草稿（M2-b 热重载配套）：配置加载后回填；失焦保存。
-      const [cogDraft, setCogDraft] = useState(null)
-      useEffect(() => {
-        setCogDraft({
-          baseUrl: cogneeInfo?.baseUrl ?? '',
-          datasetName: cogneeInfo?.datasetName ?? '',
-          apiKey: '',
-        })
-      }, [cogneeInfo?.baseUrl, cogneeInfo?.datasetName])
-      const saveCogneeField = (field) => async () => {
-        if (!cogDraft) return
-        const value = String(cogDraft[field] ?? '').trim()
-        if (field === 'apiKey') {
-          if (!value) return // 空值 = 不修改凭据
-        } else if (value === String(cogneeInfo?.[field] ?? '')) {
-          return
-        }
-        const okDone = await onSave(null, field === 'apiKey' ? { apiKey: value } : { [field]: value })
-        if (okDone) {
-          setConfigFlash(t('saved'))
-          setCogDraft((d) => ({ ...(d ?? {}), [field]: field === 'apiKey' ? '' : value }))
-        } else {
-          setCogDraft((d) => ({ ...(d ?? {}), [field]: field === 'apiKey' ? '' : String(cogneeInfo?.[field] ?? '') }))
-        }
-      }
-
-      const setTier = async (next) => {
-        if (next === tier) return
-        const okDone = await onSave({ [id]: { tier: next } })
-        if (okDone) setConfigFlash(t('tierSaved'))
-      }
       const toggleEnabled = async (next) => {
         const okDone = await onSave({ [id]: { enabled: next } })
         if (okDone) setConfigFlash(t('saved'))
@@ -835,10 +861,10 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mhy-card-config' },
           h('label', { className: 'mhy-field' },
             h('span', { className: 'mhy-field-label' }, t('tier')),
-            h(TierSelect, { value: tier, options: tierOptions, onChange: setTier, ariaLabel: t('tier') })),
+            h(TierSelect, { value: tierDraft, options: tierOptions, onChange: setTierDraft, ariaLabel: t('tier') })),
           id === 'tdai'
             ? h(React.Fragment, null,
-                // 地址与 serviceId 合并为一行两段：仍是两个独立字段（各自失焦 PATCH），
+                // 地址与 serviceId 合并为一行两段：仍是两个独立字段（保存时一次提交两项），
                 // 只做布局合并——不拼字符串、不做解析。
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('tdaiAddressLabel')),
@@ -847,14 +873,12 @@ window.__ModuleLoader__.load({
                       className: 'mhy-input mhy-inline-main', value: draft?.baseUrl ?? '',
                       placeholder: t('tdaiBaseUrlPlaceholder'), 'aria-label': t('tdaiBaseUrl'),
                       onChange: (e) => setDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
-                      onBlur: saveField('baseUrl'),
                     }),
                     h('span', { className: 'mhy-inline-sep', 'aria-hidden': true }),
                     h('input', {
                       className: 'mhy-input mhy-inline-sub', value: draft?.serviceId ?? '',
                       placeholder: t('tdaiServiceIdPlaceholder'), 'aria-label': t('tdaiServiceId'),
                       onChange: (e) => setDraft((d) => ({ ...(d ?? {}), serviceId: e.target.value })),
-                      onBlur: saveField('serviceId'),
                     }))),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('tdaiApiKeyLabel')),
@@ -863,7 +887,6 @@ window.__ModuleLoader__.load({
                     // 只回掩码：已存 key 显示为 前4…后4；从未设置则提示「留空则不发送鉴权头」。
                     placeholder: cfg?.apiKeyHint || t('tdaiApiKeyPlaceholder'),
                     onChange: (e) => setDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value })),
-                    onBlur: saveField('apiKey'),
                   })),
                 // conversationId 已确认是死配置：字段照旧留在 hubConfig 里（向后兼容），
                 // 但面板不再渲染输入框，只用一行小字说明身份是自动取的。
@@ -875,14 +898,12 @@ window.__ModuleLoader__.load({
                   h('input', {
                     className: 'mhy-input', value: cogDraft?.baseUrl ?? '',
                     onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
-                    onBlur: saveCogneeField('baseUrl'),
                   })),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeDataset')),
                   h('input', {
                     className: 'mhy-input', value: cogDraft?.datasetName ?? '',
                     onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), datasetName: e.target.value })),
-                    onBlur: saveCogneeField('datasetName'),
                   })),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeApiKey')),
@@ -890,9 +911,17 @@ window.__ModuleLoader__.load({
                     className: 'mhy-input', type: 'password', value: cogDraft?.apiKey ?? '',
                     placeholder: cogneeInfo?.apiKeyHint || '—',
                     onChange: (e) => setCogDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value })),
-                    onBlur: saveCogneeField('apiKey'),
                   })),
-                h('div', { className: 'mhy-hint' }, t('cogneeEditableHint')))))
+                h('div', { className: 'mhy-hint' }, t('cogneeEditableHint'))),
+          // 卡片底部：显式保存（无改动时 disabled；成功后 1.5s 显示「已保存 ✓」）
+          h('div', { className: 'mhy-card-save' },
+            h('button', {
+              type: 'button', className: 'mhy-btn mhy-btn-save',
+              disabled: !dirty || saveState === 'saving',
+              onClick: saveAll,
+            }, saveState === 'saved' ? t('saveButtonSaved')
+              : saveState === 'saving' ? t('saveButtonSaving')
+              : t('saveButton')))))
     }
 
     /* ================= 样式（守卫变量优先，主题 token 兜底，硬编码保底） ================= */
@@ -964,8 +993,11 @@ window.__ModuleLoader__.load({
 .mhy-btn{border:1px solid var(--mhy-line2-l1, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-layer-1, #ffffff);color:var(--mhy-fg-l1, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:5px 12px;font-size:12px;cursor:pointer;flex:none}
 .mhy-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12))}
 .mhy-btn:disabled{opacity:.5;cursor:default}
+.mhy-card-save{display:flex;justify-content:flex-end;align-items:center;gap:8px;border-top:1px dashed var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));padding-top:8px}
+.mhy-btn-save{background:var(--dsw-alias-brand-primary, #0969da);border-color:transparent;color:var(--mhy-fg-brand, #ffffff);font-weight:600;min-width:88px}
+.mhy-btn-save:hover:not(:disabled){filter:brightness(1.05)}
+.mhy-btn-save:disabled{background:var(--dsw-alias-bg-layer-2, rgba(129,139,152,.12));border-color:var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));color:var(--mhy-fg3-l1, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));opacity:1}
 .mhy-hint{font-size:11px;color:var(--mhy-fg2-l1, var(--dsw-alias-label-secondary, #57606a))}
-.mhy-config-msg{font-size:12px;color:var(--mhy-err-page, var(--dsw-alias-state-error-primary, #cf222e))}
 .mhy-events{display:flex;flex-direction:column;gap:6px}
 .mhy-events-title{margin:0;font-size:14px;font-weight:600}
 .mhy-events-empty{font-size:12px;color:var(--mhy-fg3-page, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, #6e7781)));padding:14px;border:1px dashed var(--mhy-line-page, var(--dsw-alias-border-l1, rgba(31,35,40,.15)));border-radius:10px}

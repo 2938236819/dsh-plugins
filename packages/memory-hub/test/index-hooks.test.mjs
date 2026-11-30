@@ -717,3 +717,42 @@ test('retarget：写入 tdai.apiKey 后探针带 Bearer，清空后不再带（H
     await mock.close()
   }
 })
+
+/* ---------------- turn/end 缺会话 id 的临时诊断（fix round 3） ---------------- */
+
+test('turn/end 缺会话 id ⇒ 打一行临时诊断日志（带 session keys），且不影响对话', async () => {
+  const { ctx } = await setup()
+  const warns = []
+  ctx.logger.warn = (...args) => warns.push(args)
+
+  const errors = await ctx.emit('session/event', {}, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal(errors.length, 0, '诊断绝不向调用方抛出')
+
+  const diagnostic = warns.find((args) => String(args[0]).includes('诊断临时日志'))
+  assert.ok(diagnostic, '缺会话 id 时应打出诊断 warn')
+  assert.match(String(diagnostic[0]), /turn\/end 缺会话 id/)
+  assert.match(String(diagnostic[0]), /session keys=%j/, '用 %j 占位，把键名数组交给 logger')
+  assert.deepEqual(diagnostic[1], [], '空 session 对象的 keys 是 []')
+})
+
+test('诊断日志只对 turn/end 且缺 id 生效：其它事件或已有 id 都不打', async () => {
+  const { ctx } = await setup()
+  const warns = []
+  ctx.logger.warn = (...args) => warns.push(args)
+  const diagnostics = () => warns.filter((args) => String(args[0]).includes('诊断临时日志'))
+
+  await ctx.emit('session/event', {}, { type: 'turn/start' })
+  assert.equal(diagnostics().length, 0, 'turn/start 不打')
+
+  await ctx.emit('session/event', { id: 'sess-has-id' }, { type: 'turn/end' })
+  assert.equal(diagnostics().length, 0, '有 id 不打')
+
+  await ctx.emit('session/event', { sessionId: 'sess-alt-id' }, { type: 'turn/end' })
+  assert.equal(diagnostics().length, 0, 'sessionId 兜底也算有 id')
+
+  // 非对象 / null 的 session 形状也不能炸
+  const errors = await ctx.emit('session/event', null, { type: 'turn/end' })
+  assert.equal(errors.length, 0)
+  assert.equal(diagnostics().length, 1, 'null session 仍能安全打出 keys=[]')
+  assert.deepEqual(diagnostics()[0][1], [])
+})

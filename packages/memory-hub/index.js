@@ -354,6 +354,14 @@ export function apply(ctx, config = {}, options = {}) {
       const sessionId = session?.id ?? session?.sessionId
       if (sessionId) activeSessionId = String(sessionId)
 
+      // 临时诊断（真机定位用）：turn/end 拿到的 session.id 为空时，打一行会话对象的键名，
+      // 看清真实形状后再改属性路径，随后移除本段。独立 try/catch——诊断本身绝不影响对话。
+      if (event?.type === 'turn/end' && !sessionId) {
+        try {
+          log('warn', 'memory-hub: turn/end 缺会话 id（诊断临时日志）session keys=%j', Object.keys(session ?? {}).slice(0, 20))
+        } catch { /* 诊断失败静默 */ }
+      }
+
       accumulateAndMaybeRecord(session, event)
 
       if (event?.type !== 'turn/start') return
