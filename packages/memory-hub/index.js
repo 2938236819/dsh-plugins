@@ -70,8 +70,22 @@ function firstNonEmptyString(value, fallback) {
 }
 
 /**
+ * 凭据掩码（只用于 HTTP 下发）：前 4 … 后 4。
+ * 过短的 key（≤8）收窄成 首1…尾1，避免首尾重叠后把整串拼回来——不下发明文的兜底。
+ */
+function maskSecret(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text) return ''
+  if (text.length <= 8) return `${text.slice(0, 1)}…${text.slice(-1)}`
+  return `${text.slice(0, 4)}…${text.slice(-4)}`
+}
+
+/**
  * hubConfig 归一化：非法值一律回默认。
- * shape: { providers: { cognee: {enabled,tier}, tdai: {enabled,tier,baseUrl,serviceId,conversationId} } }
+ * shape: { providers: { cognee: {enabled,tier},
+ *                       tdai: {enabled,tier,baseUrl,serviceId,conversationId,apiKey} } }
+ * tdai.apiKey：可选鉴权 key（默认 ''，空 = 不发鉴权头）。落盘在 config.json（用户本地文件），
+ * 但绝不通过 HTTP 下发明文——GET /config 只给 apiKeyHint 掩码。
  */
 export function normalizeHubConfig(input) {
   const src = isPlainObject(input) ? input : {}
@@ -91,6 +105,8 @@ export function normalizeHubConfig(input) {
         serviceId: firstNonEmptyString(tdai.serviceId, DEFAULT_TDAI_SERVICE_ID),
         // 探针用会话 id；无活跃会话 id 时用这个（M1 不做会话追踪）。
         conversationId: firstNonEmptyString(tdai.conversationId, PROBE_CONVERSATION_ID),
+        // 可选鉴权 key：空串 = 不发鉴权头（tdai proxy 目前不强制，前瞻字段）。
+        apiKey: firstNonEmptyString(tdai.apiKey, ''),
       },
     },
   }
@@ -200,6 +216,7 @@ export function apply(ctx, config = {}, options = {}) {
       target = createTdaiAdapter({
         baseUrl: tdaiConfig.baseUrl,
         serviceId: tdaiConfig.serviceId,
+        apiKey: tdaiConfig.apiKey,
         // getter 每次探针实时读模块级 activeSessionId，retarget 重建也不会固化旧值。
         conversationId: conversationIdGetter,
       })
@@ -472,11 +489,25 @@ export function apply(ctx, config = {}, options = {}) {
       res.end(body)
     }
 
+    /**
+     * hub 段的安全视图（GET/POST /config 共用）：tdai.apiKey 绝不下发明文，
+     * 换成 apiKeyHint 掩码；其余字段（enabled/tier/baseUrl/serviceId）照旧。
+     */
+    function publicHubConfig() {
+      const { apiKey, ...rest } = hubConfig.providers.tdai ?? {}
+      return {
+        providers: {
+          ...hubConfig.providers,
+          tdai: { ...rest, apiKeyHint: maskSecret(apiKey) },
+        },
+      }
+    }
+
     async function configPayload() {
       const conn = await readConnection().catch(() => ({ baseUrl: '', datasetName: '', apiKey: '' }))
       const key = typeof conn.apiKey === 'string' ? conn.apiKey : ''
       return {
-        hub: hubConfig,
+        hub: publicHubConfig(),
         cognee: {
           baseUrl: conn.baseUrl,
           datasetName: conn.datasetName,
@@ -565,7 +596,7 @@ export function apply(ctx, config = {}, options = {}) {
               await writeConfigFile(nextHub)
               hotApply(nextHub)
               log('info', 'memory-hub: 配置已更新并热生效')
-              sendJson(res, 200, { ok: true, hub: hubConfig })
+              sendJson(res, 200, { ok: true, hub: publicHubConfig() })
               return
             }
             sendJson(res, 404, { error: `unknown route: ${method} ${path}` })

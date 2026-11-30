@@ -305,6 +305,8 @@ export function createCogneeAdapter(opts = {}) {
  * opts（均可选）：baseUrl（默认 http://localhost:8096，绝不写容器 IP）/
  * serviceId（默认 default）/ conversationId（string 或 getter `() => string|null`；
  * string 向后兼容，getter 返回空/null 表示暂无活跃会话身份）/
+ * apiKey（可选；非空时所有请求带 `Authorization: Bearer <key>`。tdai proxy 目前不强制鉴权，
+ * 此字段是前瞻能力；头格式按 Bearer 约定，若 proxy 实际鉴权方案不同需调整这里）/
  * lightTimeoutMs / mediumTimeoutMs。
  *
  * 判定（Ruling：spec §6.2 固定探针 id 策略作废）：
@@ -314,6 +316,9 @@ export function createCogneeAdapter(opts = {}) {
 export function createTdaiAdapter(opts = {}) {
   const baseUrl = trimTrailingSlash(opts.baseUrl || DEFAULT_TDAI_BASE_URL)
   const serviceId = opts.serviceId || DEFAULT_TDAI_SERVICE_ID
+  /** 鉴权头：apiKey 非空才带（空 = 现状行为：不发任何鉴权头）。 */
+  const apiKey = typeof opts.apiKey === 'string' ? opts.apiKey.trim() : ''
+  const authHeaders = apiKey ? { authorization: `Bearer ${apiKey}` } : null
   const conversationIdSpec =
     opts.conversationId === undefined ? PROBE_CONVERSATION_ID : opts.conversationId
   /** string 兼容 + getter；空值归一为 null（= 暂无活跃会话身份）。 */
@@ -330,7 +335,11 @@ export function createTdaiAdapter(opts = {}) {
     const startedAt = Date.now()
     let res
     try {
-      res = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, lightTimeoutMs)
+      res = await fetchWithTimeout(
+        `${baseUrl}/health`,
+        authHeaders ? { method: 'GET', headers: authHeaders } : { method: 'GET' },
+        lightTimeoutMs,
+      )
     } catch (error) {
       return probeResult(classifyFailure(error), 'L1', error?.message ?? String(error), startedAt)
     }
@@ -348,6 +357,7 @@ export function createTdaiAdapter(opts = {}) {
           'content-type': 'application/json',
           'x-tdai-service-id': serviceId,
           'x-conversation-id': conversationId,
+          ...(authHeaders ?? {}),
         },
         body: JSON.stringify({ query: 'cognee', limit: 1 }),
       },
@@ -423,6 +433,7 @@ export function createTdaiAdapter(opts = {}) {
             'content-type': 'application/json',
             'x-tdai-service-id': serviceId,
             'x-conversation-id': requestedConversationId,
+            ...(authHeaders ?? {}),
           },
           body: JSON.stringify({ query: fp, limit: 3 }),
         },

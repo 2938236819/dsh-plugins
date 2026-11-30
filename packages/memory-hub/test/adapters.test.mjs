@@ -639,3 +639,48 @@ test('tdai L3: 信封无效 ⇒ server；拒连 ⇒ unreachable', async () => {
   const r2 = await createTdaiAdapter(tdaiOpts(`http://127.0.0.1:${port}`)).verifyLastWrite('hello world', 'conv-9')
   assert.equal(r2.code, 'unreachable')
 })
+
+/* ================= tdai API Key（fix round 2/5） ================= */
+
+test('tdai apiKey：非空 ⇒ L1/L2/L3 三处请求都带 Authorization: Bearer（Bearer 约定）', async () => {
+  const srv = await startMockServer((req, res, h) =>
+    h.sendJson(res, 200, { code: 0, message: 'ok', data: { messages: [{ role: 'user', content: 'hello world' }] } }))
+  try {
+    const adapter = createTdaiAdapter(tdaiOpts(srv.url, { apiKey: '  sk-tdai-123456  ' }))
+    await adapter.probeLight()
+    await adapter.probeMedium()
+    await adapter.verifyLastWrite('hello world', 'conv-9')
+    assert.equal(srv.requests.length, 3)
+    const paths = srv.requests.map((r) => `${r.method} ${r.url}`)
+    assert.deepEqual(paths, [
+      'GET /health',
+      'POST /memory-bridge/v3/atomic/search',
+      'POST /memory-bridge/v3/conversation/search',
+    ])
+    for (const req of srv.requests) {
+      assert.equal(req.headers.authorization, 'Bearer sk-tdai-123456', `${req.method} ${req.url} 应带鉴权头（且 key 已 trim）`)
+    }
+  } finally {
+    await srv.close()
+  }
+})
+
+test('tdai apiKey：未给 / 空串 / 全空白 ⇒ 不带 Authorization 头（零回归）', async () => {
+  for (const apiKey of [undefined, '', '   ']) {
+    const srv = await startMockServer((req, res, h) =>
+      h.sendJson(res, 200, { code: 0, message: 'ok', data: { messages: [{ role: 'user', content: 'hello world' }] } }))
+    try {
+      const extra = apiKey === undefined ? {} : { apiKey }
+      const adapter = createTdaiAdapter(tdaiOpts(srv.url, extra))
+      await adapter.probeLight()
+      await adapter.probeMedium()
+      await adapter.verifyLastWrite('hello world', 'conv-9')
+      assert.equal(srv.requests.length, 3)
+      for (const req of srv.requests) {
+        assert.equal(req.headers.authorization, undefined, `apiKey=${JSON.stringify(apiKey)} 不应发鉴权头`)
+      }
+    } finally {
+      await srv.close()
+    }
+  }
+})

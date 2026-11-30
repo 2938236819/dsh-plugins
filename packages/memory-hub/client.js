@@ -57,10 +57,15 @@ window.__ModuleLoader__.load({
         tierStandard: '标准（10 分钟）',
         tierFrequent: '频繁（5 分钟）',
         tierSaved: '已保存',
-        tdaiBaseUrl: '服务地址（baseUrl）',
-        tdaiServiceId: '服务 ID（serviceId）',
-        tdaiConversationId: '会话 ID（conversationId）',
-        tdaiConversationIdHint: '探针身份自动取自活跃会话，此字段暂不生效。',
+        tdaiBaseUrl: '服务地址',
+        tdaiServiceId: '服务 ID',
+        tdaiAddressLabel: '服务地址（含服务 ID）',
+        tdaiBaseUrlPlaceholder: 'http://localhost:8096',
+        tdaiServiceIdPlaceholder: '服务 ID',
+        tdaiApiKeyLabel: 'API Key（可选）',
+        tdaiApiKeyPlaceholder: '留空则不发送鉴权头',
+        tdaiApiKeyHint: '头格式按 Bearer 约定（Authorization: Bearer <key>）；tdai proxy 目前不强制鉴权，若其实际鉴权方案不同需调整。',
+        tdaiSessionHint: '探针身份自动取自活跃会话，无需配置。',
         configSaveFailed: '配置保存失败',
         cogneeBaseUrl: '服务地址',
         cogneeDataset: '数据集（dataset）',
@@ -110,8 +115,13 @@ window.__ModuleLoader__.load({
         tierSaved: 'Saved',
         tdaiBaseUrl: 'Base URL',
         tdaiServiceId: 'Service ID',
-        tdaiConversationId: 'Conversation ID',
-        tdaiConversationIdHint: 'Probe identity comes from the active session automatically; this field has no effect yet.',
+        tdaiAddressLabel: 'Base URL (with service ID)',
+        tdaiBaseUrlPlaceholder: 'http://localhost:8096',
+        tdaiServiceIdPlaceholder: 'Service ID',
+        tdaiApiKeyLabel: 'API Key (optional)',
+        tdaiApiKeyPlaceholder: 'Leave empty to send no auth header',
+        tdaiApiKeyHint: 'Sent as `Authorization: Bearer <key>`; the tdai proxy does not enforce auth yet — adjust if its real auth scheme differs.',
+        tdaiSessionHint: 'Probe identity comes from the active session automatically; nothing to configure.',
         configSaveFailed: 'Failed to save config',
         cogneeBaseUrl: 'Base URL',
         cogneeDataset: 'Dataset',
@@ -723,20 +733,36 @@ window.__ModuleLoader__.load({
         { value: 'frequent', label: t('tierFrequent') },
       ]
 
-      // tdai 可编辑字段草稿：配置加载后回填；失焦保存。
+      // tdai 可编辑字段草稿：配置加载后回填；失焦保存（逐字段 PATCH，不合并字符串）。
+      // apiKey 是只写字段：draft 里永远从空开始，保存成功后清空（服务端只回掩码），
+      // 且回填 effect 不动它，避免刷新配置时抹掉正在输入的内容。
       const [draft, setDraft] = useState(null)
       useEffect(() => {
-        setDraft({
+        setDraft((d) => ({
           baseUrl: cfg?.baseUrl ?? '',
           serviceId: cfg?.serviceId ?? '',
-          conversationId: cfg?.conversationId ?? '',
-        })
-      }, [cfg?.baseUrl, cfg?.serviceId, cfg?.conversationId])
+          apiKey: d?.apiKey ?? '',
+        }))
+      }, [cfg?.baseUrl, cfg?.serviceId])
       const saveField = (field) => async () => {
         if (!draft) return
-        if (String(draft[field] ?? '') === String(cfg?.[field] ?? '')) return
-        const okDone = await onSave({ [id]: { [field]: draft[field] } })
-        if (okDone) { setConfigFlash(t('saved')); } else setDraft({ ...draft, [field]: cfg?.[field] ?? '' })
+        const value = String(draft[field] ?? '').trim()
+        if (field === 'apiKey') {
+          // 空值 = 不修改（清空请 POST /config 显式 {hub:{providers:{tdai:{apiKey:''}}}}）。
+          if (!value) return
+        } else if (value === String(cfg?.[field] ?? '').trim()) {
+          return
+        }
+        const okDone = await onSave({ [id]: { [field]: value } })
+        if (field === 'apiKey') {
+          // 明文不留在输入框（无论成败），服务端只回掩码供占位提示。
+          setDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
+          if (okDone) setConfigFlash(t('saved'))
+        } else if (okDone) {
+          setConfigFlash(t('saved'))
+        } else {
+          setDraft((d) => ({ ...(d ?? {}), [field]: String(cfg?.[field] ?? '') }))
+        }
       }
       const [flash, setConfigFlash] = useState('')
       useEffect(() => {
@@ -812,28 +838,37 @@ window.__ModuleLoader__.load({
             h(TierSelect, { value: tier, options: tierOptions, onChange: setTier, ariaLabel: t('tier') })),
           id === 'tdai'
             ? h(React.Fragment, null,
+                // 地址与 serviceId 合并为一行两段：仍是两个独立字段（各自失焦 PATCH），
+                // 只做布局合并——不拼字符串、不做解析。
                 h('label', { className: 'mhy-field' },
-                  h('span', { className: 'mhy-field-label' }, t('tdaiBaseUrl')),
-                  h('input', {
-                    className: 'mhy-input', value: draft?.baseUrl ?? '',
-                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
-                    onBlur: saveField('baseUrl'),
-                  })),
+                  h('span', { className: 'mhy-field-label' }, t('tdaiAddressLabel')),
+                  h('div', { className: 'mhy-inline-row' },
+                    h('input', {
+                      className: 'mhy-input mhy-inline-main', value: draft?.baseUrl ?? '',
+                      placeholder: t('tdaiBaseUrlPlaceholder'), 'aria-label': t('tdaiBaseUrl'),
+                      onChange: (e) => setDraft((d) => ({ ...(d ?? {}), baseUrl: e.target.value })),
+                      onBlur: saveField('baseUrl'),
+                    }),
+                    h('span', { className: 'mhy-inline-sep', 'aria-hidden': true }),
+                    h('input', {
+                      className: 'mhy-input mhy-inline-sub', value: draft?.serviceId ?? '',
+                      placeholder: t('tdaiServiceIdPlaceholder'), 'aria-label': t('tdaiServiceId'),
+                      onChange: (e) => setDraft((d) => ({ ...(d ?? {}), serviceId: e.target.value })),
+                      onBlur: saveField('serviceId'),
+                    }))),
                 h('label', { className: 'mhy-field' },
-                  h('span', { className: 'mhy-field-label' }, t('tdaiServiceId')),
+                  h('span', { className: 'mhy-field-label' }, t('tdaiApiKeyLabel')),
                   h('input', {
-                    className: 'mhy-input', value: draft?.serviceId ?? '',
-                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), serviceId: e.target.value })),
-                    onBlur: saveField('serviceId'),
+                    className: 'mhy-input', type: 'password', value: draft?.apiKey ?? '',
+                    // 只回掩码：已存 key 显示为 前4…后4；从未设置则提示「留空则不发送鉴权头」。
+                    placeholder: cfg?.apiKeyHint || t('tdaiApiKeyPlaceholder'),
+                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value })),
+                    onBlur: saveField('apiKey'),
                   })),
-                h('label', { className: 'mhy-field' },
-                  h('span', { className: 'mhy-field-label' }, t('tdaiConversationId')),
-                  h('input', {
-                    className: 'mhy-input', value: draft?.conversationId ?? '',
-                    // 探针身份自动取活跃会话 id（retarget 忽略该配置）：只展示配置值，不可编辑。
-                    disabled: true, readOnly: true,
-                  })),
-                h('div', { className: 'mhy-hint' }, t('tdaiConversationIdHint')))
+                // conversationId 已确认是死配置：字段照旧留在 hubConfig 里（向后兼容），
+                // 但面板不再渲染输入框，只用一行小字说明身份是自动取的。
+                h('div', { className: 'mhy-hint' }, t('tdaiSessionHint')),
+                h('div', { className: 'mhy-hint' }, t('tdaiApiKeyHint')))
             : h(React.Fragment, null,
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('cogneeBaseUrl')),
@@ -901,6 +936,12 @@ window.__ModuleLoader__.load({
 .mhy-input,.mhy-select-btn{border:1px solid var(--mhy-line2-base, var(--dsw-alias-border-l2, rgba(31,35,40,.28)));background:var(--dsw-alias-bg-base, #ffffff);color:var(--mhy-fg-base, var(--dsw-alias-label-primary, #1f2328));border-radius:8px;padding:6px 10px;font-size:12px;box-sizing:border-box}
 .mhy-input{width:100%}
 .mhy-input:disabled{opacity:.6;cursor:not-allowed}
+/* tdai「服务地址 + 服务 ID」一行两段：主输入框吃剩余宽度，竖分隔线，serviceId 固定 96px。
+   两段仍是两个独立 input（各自失焦 PATCH），只是视觉合并——不拼字符串、不做解析。 */
+.mhy-inline-row{display:flex;align-items:center;gap:8px;min-width:0}
+.mhy-inline-main{flex:1;min-width:0}
+.mhy-inline-sub{flex:none;width:96px}
+.mhy-inline-sep{flex:none;width:1px;height:20px;background:var(--mhy-line-l1, var(--dsw-alias-border-l1, rgba(31,35,40,.15)))}
 /* 组件式下拉（TierSelect）：按钮与其它输入框同宽（占满 label 内容宽度），popover 与按钮等宽。
    为什么必须全宽：TierSelect 挂在 <label class="mhy-field"> 里，浏览器会把 label 上任意空白处的点击
    转发给第一个可标注控件（就是这颗 button）——按钮若是 fit-content，右侧空白就变成隐形触发区。

@@ -177,7 +177,7 @@ test('normalizeHubConfig：非法值回退默认', () => {
   const normalized = normalizeHubConfig({
     providers: {
       cognee: { enabled: 'yes', tier: 'bogus' },
-      tdai: { enabled: 1, tier: 42, baseUrl: '', serviceId: null, conversationId: '   ' },
+      tdai: { enabled: 1, tier: 42, baseUrl: '', serviceId: null, conversationId: '   ', apiKey: 42 },
     },
   })
   assert.deepEqual(normalized, {
@@ -189,6 +189,8 @@ test('normalizeHubConfig：非法值回退默认', () => {
         baseUrl: 'http://localhost:8096',
         serviceId: 'default',
         conversationId: 'memory-hub-probe',
+        // 非法值（number）回默认空串 = 不发鉴权头
+        apiKey: '',
       },
     },
   })
@@ -629,4 +631,89 @@ test('真实 L3 引擎接线：turn/end 后指纹按延迟走到真实 tracker�
   const depsL3 = ctx._effects.length
   for (const dispose of ctx._effects) dispose()
   assert.ok(depsL3 >= 2, '调度器与 L3 tracker 均挂 effect')
+})
+
+/* ---------------- tdai API Key（fix round 2/5） ---------------- */
+// 放在文件末尾：前面的「无活跃会话」用例依赖「从未有活跃会话」前提，
+// 本组用例会经钩子设置模块级 activeSessionId。
+
+test('POST /config tdai.apiKey：GET /config 只回掩码 apiKeyHint，绝不下发明文', async () => {
+  const { route } = await setup()
+  const plain = 'sk-tdai-abcdef123456'
+
+  const post = await request(route, 'POST', '/config', { hub: { providers: { tdai: { apiKey: plain } } } })
+  assert.equal(post.status, 200)
+  assert.ok(!post.text.includes(plain), 'POST 响应也不得回显明文 key')
+
+  const got = await request(route, 'GET', '/config')
+  assert.equal(got.status, 200)
+  assert.ok(!got.text.includes(plain), 'GET /config 不得含明文 key')
+  const tdai = got.json().hub.providers.tdai
+  assert.equal(tdai.apiKeyHint, 'sk-t…3456', '掩码 = 前4…后4')
+  assert.equal(tdai.apiKey, undefined, '不下发明文字段')
+
+  // 其余 tdai 配置照旧下发（面板要继续能渲染）
+  assert.equal(tdai.baseUrl, 'http://localhost:8096')
+  assert.equal(tdai.serviceId, 'default')
+})
+
+test('POST /config tdai.apiKey：落盘 config.json 仍是完整配置（本地文件，含明文 key）', async () => {
+  const { route, dir } = await setup()
+  const plain = 'sk-tdai-abcdef123456'
+  await request(route, 'POST', '/config', { hub: { providers: { tdai: { apiKey: plain } } } })
+  const stored = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
+  assert.equal(stored.providers.tdai.apiKey, plain, '本机配置文件保存明文（面板永不回显）')
+  assert.equal(stored.providers.tdai.serviceId, 'default')
+})
+
+test('retarget：写入 tdai.apiKey 后探针带 Bearer，清空后不再带（HTTP 响应始终只回掩码）', async () => {
+  const mock = await startMockServer((req, res, h) =>
+    h.sendJson(res, 200, { code: 0, message: 'ok', data: { messages: [{ role: 'user', content: 'hello world' }] } }))
+  const effectsToDispose = []
+  try {
+    const dir = await mkdtemp(join(tmpdir(), 'memory-hub-test-'))
+    const ctx = createMockCtx()
+    installStubs(ctx)
+    apply(ctx, { providers: { tdai: { baseUrl: mock.url } } }, {
+      stateFile: join(dir, 'state.json'),
+      eventsFile: join(dir, 'events.jsonl'),
+      configFile: join(dir, 'config.json'),
+      readConnection: async () => ({ baseUrl: 'http://localhost:8000', datasetName: 'dsh', apiKey: 'k'.repeat(24) }),
+    })
+    effectsToDispose.push(...ctx._effects)
+
+    // 活跃会话身份：L2 才会真的发请求
+    await ctx.emit('session/event', { id: 'sess-auth' }, { type: 'user/message' })
+    const route = ctx._routes[0]
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 120))
+
+    // ① 空 key（默认）：L1+L2 都不带 Authorization —— 现状行为零回归
+    await request(route, 'POST', '/check', { provider: 'tdai' })
+    await settle()
+    assert.equal(mock.requests.length, 2)
+    for (const req of mock.requests) assert.equal(req.headers.authorization, undefined)
+
+    // ② 写入 key → retarget → 同一探针带 Bearer
+    const secret = 'sk-tdai-secret-9'
+    const post = await request(route, 'POST', '/config', { hub: { providers: { tdai: { apiKey: secret } } } })
+    assert.ok(!post.text.includes(secret), '保存响应不得回显明文')
+    mock.requests.length = 0
+    await request(route, 'POST', '/check', { provider: 'tdai' })
+    await settle()
+    assert.equal(mock.requests.length, 2)
+    for (const req of mock.requests) {
+      assert.equal(req.headers.authorization, `Bearer ${secret}`, `${req.method} ${req.url} 应带鉴权头`)
+    }
+
+    // ③ 显式清空 → 适配器重建后不再带鉴权头
+    await request(route, 'POST', '/config', { hub: { providers: { tdai: { apiKey: '' } } } })
+    mock.requests.length = 0
+    await request(route, 'POST', '/check', { provider: 'tdai' })
+    await settle()
+    assert.equal(mock.requests.length, 2)
+    for (const req of mock.requests) assert.equal(req.headers.authorization, undefined)
+  } finally {
+    for (const dispose of effectsToDispose) dispose()
+    await mock.close()
+  }
 })

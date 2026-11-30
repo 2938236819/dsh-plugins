@@ -70,10 +70,15 @@ hub 自身配置落盘 `~/.dsh/memory-hub/config.json`（`cordis.patch.yml` 只�
 | `providers.tdai.tier` | `standard` | 探针频率档 |
 | `providers.tdai.baseUrl` | `http://localhost:8096` | tdai proxy 地址（写容器 IP 主机不可路由） |
 | `providers.tdai.serviceId` | `default` | `x-tdai-service-id` 请求头取值 |
+| `providers.tdai.apiKey` | `''` | 可选鉴权 key：非空时所有 tdai 请求带 `Authorization: Bearer <key>`，空 = 不发鉴权头（默认，零回归）。面板「API Key（可选）」只写不回显：`GET /config` 只给掩码 `apiKeyHint`，绝不下发明文 |
 
 cognee 连接参数在 M1 **只读**：探针每次重读 `~/.dsh/cognee-memory.json` 与 `~/.dsh/cognee-api-key`
 （key 轮换即生效）。要改地址/数据集/凭据请去 Cognee 设置页；面板与 `GET /memory-hub/config`
 只下发掩码，不含明文 key。所有探针零 LLM 成本。
+
+> **tdai 鉴权头是前瞻能力**：头格式按 Bearer 约定（`Authorization: Bearer <key>`）。tdai proxy
+> 目前不强制鉴权（不带 key 也能通），若其实际鉴权方案不同（如自定义头名 / query 参数 / HMAC），
+> 需调整 `packages/memory-hub/adapters.js` 里 `authHeaders` 的构造。
 
 ## 行为说明（边界先说清）
 
