@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <!-- @wfm-cn/dsh-memory-hub —— 记忆连接器：记忆库（盘片）+ 库外的关联节点。
+       单色平涂、无背景块；Plugin Manager 以 <img> 加载，故用显式单色而非 currentColor。 -->
+  <g fill="none" stroke="#3f86c9" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 记忆库：三层盘片 -->
+    <ellipse cx="14" cy="10" rx="7" ry="2.8"/>
+    <path d="M7 10v13.5a7 2.8 0 0 0 14 0V10"/>
+    <path d="M7 16.7a7 2.8 0 0 0 14 0"/>
+    <!-- 图谱：一条记忆与它的关联 -->
+    <path d="M26.1 23.2 27.84 20.88" stroke-width="2.1"/>
+  </g>
+  <circle cx="24.6" cy="25.2" r="2.5" fill="#3f86c9"/>
+  <circle cx="28.8" cy="19.6" r="1.6" fill="#3f86c9"/>
+</svg>

@@ -1,0 +1,21 @@
+# @wfm-cn/dsh-memory-hub —— 记忆连接器中心（宿主半部）
+#
+# insert 一行把插件挂进 DSH bundle。
+# config.providers 是两套记忆后端的探针配置（M1 只读观测，不写入、不改动它们本身）：
+#   enabled  —— 是否对该后端探活（false 时面板显示「未启用」，不发请求）
+#   tier     —— 心跳频率档：off / eco / standard / frequent（standard = 轻探针 10 分钟、中探针 30 分钟）
+#   baseUrl  —— 服务地址（tdai 默认本机 8096；禁止写容器 IP）
+#   serviceId—— tdai 的 x-tdai-service-id 请求头取值
+- insert:
+    - id: memory-hub
+      name: '@wfm-cn/dsh-memory-hub'
+      config:
+        providers:
+          cognee:
+            enabled: true
+            tier: standard
+          tdai:
+            enabled: true
+            tier: standard
+            baseUrl: 'http://localhost:8096'
+            serviceId: default
