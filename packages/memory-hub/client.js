@@ -67,6 +67,8 @@ window.__ModuleLoader__.load({
         tdaiApiKeyLabel: 'API Key（可选）',
         tdaiApiKeyPlaceholder: '留空则不发送鉴权头',
         tdaiApiKeyHint: '头格式按 Bearer 约定（Authorization: Bearer <key>）；tdai proxy 目前不强制鉴权，若其实际鉴权方案不同需调整。',
+        tdaiApiKeyClear: '清除',
+        tdaiApiKeyClearHint: '点击「清除」将在保存时清空已存的 API Key（保存后不再发送鉴权头）。',
         tdaiSessionHint: '探针身份自动取自活跃会话，无需配置。',
         configSaveFailed: '配置保存失败',
         cogneeBaseUrl: '服务地址',
@@ -125,6 +127,8 @@ window.__ModuleLoader__.load({
         tdaiApiKeyLabel: 'API Key (optional)',
         tdaiApiKeyPlaceholder: 'Leave empty to send no auth header',
         tdaiApiKeyHint: 'Sent as `Authorization: Bearer <key>`; the tdai proxy does not enforce auth yet — adjust if its real auth scheme differs.',
+        tdaiApiKeyClear: 'Clear',
+        tdaiApiKeyClearHint: 'Click "Clear" to erase the stored API key on save (no auth header is sent afterwards).',
         tdaiSessionHint: 'Probe identity comes from the active session automatically; nothing to configure.',
         configSaveFailed: 'Failed to save config',
         cogneeBaseUrl: 'Base URL',
@@ -774,6 +778,9 @@ window.__ModuleLoader__.load({
 
       // 保存态：idle ⇒ saving ⇒ saved（1.5s 后回到 idle，按钮同时恢复 disabled）
       const [saveState, setSaveState] = useState('idle')
+      // tdai apiKey 显式清空入口：现状空 = 不改，用户无法清除误存的 key——
+      // 点「清除」= 本轮保存 PATCH {tdai:{apiKey:''}}（空串即清空，服务端已有测试覆盖）。
+      const [clearKey, setClearKey] = useState(false)
       useEffect(() => {
         if (saveState !== 'saved') return
         const timer = setTimeout(() => setSaveState('idle'), 1500)
@@ -792,6 +799,7 @@ window.__ModuleLoader__.load({
           if (trim(mine?.[field]) !== trim(server?.[field])) patch[field] = trim(mine?.[field])
         }
         if (trim(mine?.apiKey)) patch.apiKey = trim(mine.apiKey)
+        else if (id === 'tdai' && clearKey) patch.apiKey = '' // 显式清空：空串即清除已存 key
         if (tierDraft !== tierServer) patch.tier = tierDraft
       }
       const dirty = Object.keys(patch).length > 0
@@ -814,6 +822,7 @@ window.__ModuleLoader__.load({
           // 明文不留在输入框：已交给服务端（只回掩码）
           setDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
           setCogDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
+          setClearKey(false) // 清空意图已提交，复位
           setSaveState('saved')
         } else {
           setSaveState('idle')
@@ -882,12 +891,24 @@ window.__ModuleLoader__.load({
                     }))),
                 h('label', { className: 'mhy-field' },
                   h('span', { className: 'mhy-field-label' }, t('tdaiApiKeyLabel')),
-                  h('input', {
-                    className: 'mhy-input', type: 'password', value: draft?.apiKey ?? '',
-                    // 只回掩码：已存 key 显示为 前4…后4；从未设置则提示「留空则不发送鉴权头」。
-                    placeholder: cfg?.apiKeyHint || t('tdaiApiKeyPlaceholder'),
-                    onChange: (e) => setDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value })),
-                  })),
+                  h('div', { className: 'mhy-inline-row' },
+                    h('input', {
+                      className: 'mhy-input mhy-inline-main', type: 'password', value: draft?.apiKey ?? '',
+                      // 只回掩码：已存 key 显示为 前4…后4；从未设置则提示「留空则不发送鉴权头」。
+                      placeholder: cfg?.apiKeyHint || t('tdaiApiKeyPlaceholder'),
+                      onChange: (e) => {
+                        setClearKey(false) // 重新输入即撤销清空意图
+                        setDraft((d) => ({ ...(d ?? {}), apiKey: e.target.value }))
+                      },
+                    }),
+                    // 显式「清空」逃生口：误存的 key 不能只能覆盖不能删除。
+                    h('button', {
+                      type: 'button', className: 'mhy-btn', title: t('tdaiApiKeyClearHint'),
+                      onClick: () => {
+                        setClearKey(true)
+                        setDraft((d) => ({ ...(d ?? {}), apiKey: '' }))
+                      },
+                    }, t('tdaiApiKeyClear')))),
                 // conversationId 已确认是死配置：字段照旧留在 hubConfig 里（向后兼容），
                 // 但面板不再渲染输入框，只用一行小字说明身份是自动取的。
                 h('div', { className: 'mhy-hint' }, t('tdaiSessionHint')),

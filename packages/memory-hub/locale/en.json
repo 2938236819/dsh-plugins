@@ -54,5 +54,7 @@
   "l3Miss": "Not retrieved",
   "l3Idle": "Not enabled",
   "l3NoSession": "Not enabled (no session identity)",
-  "l3Hint": "L3: reads back what was written — proof the memory actually landed, not just that the service is up."
+  "l3Hint": "L3: reads back what was written — proof the memory actually landed, not just that the service is up.",
+  "tdaiApiKeyClear": "Clear",
+  "tdaiApiKeyClearHint": "Click \"Clear\" to erase the stored API key on save (no auth header is sent afterwards)."
 }

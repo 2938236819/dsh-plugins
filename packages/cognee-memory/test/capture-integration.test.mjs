@@ -97,9 +97,14 @@ async function request(route, method, path, bodyObj) {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 /** 起一个接线好的环境：mock Cognee + 临时 WAL。mode: 'ok' | 'reject' | 'throw' */
-async function setup({ captureRetry = true, mode = 'ok' } = {}) {
+async function setup({ captureRetry = true, mode = 'ok', settingsFileSeed = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'cognee-int-test-'))
   const queueFile = join(dir, 'cognee.jsonl')
+  const settingsFile = join(dir, 'cognee-memory.json')
+  if (settingsFileSeed !== null) {
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(settingsFile, JSON.stringify(settingsFileSeed), 'utf8')
+  }
   let rejectMode = mode
   const server = await startMockServer(async (req, res, helpers) => {
     if (req.url.startsWith('/api/v1/add')) {
@@ -119,6 +124,7 @@ async function setup({ captureRetry = true, mode = 'ok' } = {}) {
     baseUrl: server.url,
     captureRetry,
     queueFile,
+    settingsFile,
     minCaptureChars: 10,
     autoCognify: false, // 测试里不让它后台补 cognify
   })
@@ -132,6 +138,7 @@ async function setup({ captureRetry = true, mode = 'ok' } = {}) {
     route: routes[0],
     server,
     queueFile,
+    settingsFile,
     dir,
     setMode: (m) => {
       rejectMode = m
@@ -246,6 +253,28 @@ test('③ 服务恢复：POST /flush 后 WAL 清空', async (t) => {
     const state = await request(env.route, 'GET', '/state')
     assert.equal(state.json().queue.size, 0)
     assert.equal(state.json().queue.lastError, null, '补写成功后 lastError 清零')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+/* ---------------- ④ 设置页保存保留未知键（读-改-写，fix wave） ---------------- */
+
+test('④ POST /config 读-改-写：归一化已知键，但保留文件里的未知键（hub 写入不被清掉）', async (t) => {
+  const env = await setup({
+    captureRetry: true,
+    mode: 'ok',
+    settingsFileSeed: { customFutureKey: 'keep-me', baseUrl: 'http://old' },
+  })
+  try {
+    const res = await request(env.route, 'POST', '/config', { baseUrl: 'http://new.example.com:9000' })
+    assert.equal(res.status, 200)
+
+    const { readFile } = await import('node:fs/promises')
+    const saved = JSON.parse(await readFile(env.settingsFile, 'utf8'))
+    assert.equal(saved.customFutureKey, 'keep-me', '未知键必须原样保留（整文件归一化覆写会清掉 hub 写入的自定义键）')
+    assert.equal(saved.baseUrl, 'http://new.example.com:9000', '已知键正常更新')
+    assert.equal(typeof saved.topK, 'number', '归一化键集照常收敛')
   } finally {
     await env.cleanup()
   }

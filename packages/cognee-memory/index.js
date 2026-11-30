@@ -713,9 +713,15 @@ export function apply(ctx, config = {}) {
             }
             if (method === 'POST' && (path === '/config' || path === '/save')) {
               const body = await readJsonBody(req)
+              // 读-改-写：设置页保存不得整文件覆写为归一化键集——M2 起 hub 也会写这个文件
+              // （深合并保留未知键），设置页若归一化覆写会把 hub 的自定义键清掉。
+              // 归一化只收敛已知键，归一化结果合并回现有文件对象，未知键原样保留。
+              const stored = await readSettingsFile(settingsFile)
+              const base = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
+              const normalized = normalizeSettings({ ...base, ...body })
               settings = normalizeSettings({ ...settings, ...body })
               client = createCogneeClient({ ...settings, credentialFile })
-              await writeSettingsFile(settings, settingsFile)
+              await writeSettingsFile({ ...base, ...normalized }, settingsFile)
               sendJson(res, 200, { ok: true, ...(await state()) })
               return
             }

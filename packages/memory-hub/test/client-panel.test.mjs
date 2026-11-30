@@ -146,3 +146,37 @@ test('保存失败：toast 提示「配置保存失败」，按钮回到可重�
     h.dispose()
   }
 })
+
+test('tdai 卡：API Key「清除」按钮 = 显式清空入口（保存时 POST apiKey:\'\'，重新输入撤销）', async () => {
+  const h = await mountPanel()
+  try {
+    const clearButton = h.byClass('mhy-btn').find((n) => h.textOf(n) === '清除')
+    assert.ok(clearButton, 'tdai 卡 apiKey 旁应有「清除」按钮')
+
+    // 空输入 + 未点清除 ⇒ 保存 disabled（空 = 不改，现状不变）
+    assert.equal(tdaiSave(h).props.disabled, true, '未点清除时空输入不算改动')
+
+    // 点清除 ⇒ 本轮保存携带显式清空标记
+    await h.click(clearButton)
+    assert.equal(tdaiSave(h).props.disabled, false, '点了清除后保存按钮变脏')
+    await h.click(tdaiSave(h))
+    assert.deepEqual(configPosts(h).at(-1).body, { hub: { providers: { tdai: { apiKey: '' } } } },
+      '保存时空串 apiKey 即服务端清空语义（已有服务端测试覆盖）')
+
+    // 清空意图已提交：输入框回到空占位符，按钮回 disabled
+    await h.advance(1500)
+    const tdaiInputs = inputsOf(h, { card: 'tdai' })
+    assert.equal(tdaiInputs.at(-1).props.value, '', '保存成功后输入框清空回占位符')
+
+    // 重新输入撤销清空意图：只带新 key，不带空串
+    const before = configPosts(h).length
+    await h.click(clearButton)
+    await h.type(tdaiInputs.at(-1), 'sk-replacement-key')
+    await h.click(tdaiSave(h))
+    assert.equal(configPosts(h).length, before + 1)
+    assert.deepEqual(configPosts(h).at(-1).body, { hub: { providers: { tdai: { apiKey: 'sk-replacement-key' } } } },
+      '重新输入即撤销清空意图，POST 新 key 而非空串')
+  } finally {
+    h.dispose()
+  }
+})
