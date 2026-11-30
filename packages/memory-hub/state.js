@@ -206,7 +206,7 @@ export function createHealthState(opts = {}) {
   let events = []
   /** @type {Set<(event: object) => void>} */
   const listeners = new Set()
-  /** L3 miss streak（内部计数，不持久化；confirmed / no-session 清零）。 */
+  /** L3 miss streak（内部计数，不持久化；由 confirmed 清零，no-session / unsupported 早退不触及）。 */
   const l3Streaks = new Map()
   /** 写盘串行化：state 与 events 各自一条链，避免并发写互相截断。 */
   let stateWriteChain = Promise.resolve()
@@ -460,8 +460,9 @@ export function createHealthState(opts = {}) {
    *   cognee 对近重复对话做内容去重，逐字指纹可能永远检索不到，down 只由 L1/L2 判定）；
    * - server/auth/unreachable/timeout 等失败同样当次 degraded，streak 不动；
    * - confirmed ⇒（L1/L2 均 healthy 时）healthy，发 degraded→healthy 迁移事件；
-   * - no-session / unsupported（ok:'—'）：照常记录层，不计 streak、不改变状态。
-   * streak 内部计数，confirmed / no-session 清零；不持久化（重启后重新累计）。
+   * - no-session / unsupported（ok:'—'）：早退——不动 layers.L3、不动 lastCheckAt、不计 streak、
+   *   不改变状态，只 append 观测事件。
+   * streak 内部计数，仅 confirmed 清零（no-session / unsupported 走早退，不触及）；不持久化（重启后重新累计）。
    */
   function markL3(providerId, result = {}, at = Date.now()) {
     const record = requireProvider(providerId)
@@ -469,13 +470,17 @@ export function createHealthState(opts = {}) {
     const source = result && typeof result === 'object' ? result : {}
     const code = source.code ?? null
 
-    // no-session（本次无法验证 = 没有新信息）：不动 layers.L3（confirmed 保持绿、'—' 保持灰，
-    // 避免「未初始化会话」的验证覆盖上次已知真相造成面板抖动），只 append 观测事件可追溯。
-    if (code === 'no-session') {
+    // no-session（本次无法验证）/ unsupported（provider 无 verifyLastWrite）都属「没有新信息」：
+    // 不动 layers.L3（confirmed 保持绿、'—' 保持灰，避免未验证结果覆盖上次已知真相造成面板抖动），
+    // 也不动 lastCheckAt、streak 与状态——只 append 观测事件可追溯。
+    if (code === 'no-session' || code === 'unsupported') {
       appendEvent({
         providerId: record.id,
         event: 'l3',
-        detail: probeDetailText(source) || '本次无法验证（无会话身份），保持上次已知结果',
+        detail:
+          code === 'unsupported'
+            ? '此 provider 暂不支持 L3 回读'
+            : probeDetailText(source) || '本次无法验证（无会话身份），保持上次已知结果',
         at: testedAt,
         layer: 'L3',
         ok: UNKNOWN_OK,

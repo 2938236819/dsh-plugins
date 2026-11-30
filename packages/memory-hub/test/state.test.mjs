@@ -768,3 +768,39 @@ test('markL3：初始状态收到 no-session ⇒ L3 保持 —，状态不变', 
   assert.equal(info.status, 'healthy')
   assert.equal(info.lastError, null)
 })
+
+test('markL3：unsupported（provider 无 verifyLastWrite）⇒ L3 保持 —、不置 degraded、不写 lastError', async () => {
+  await withTmpDir(async ({ stateFile, eventsFile }) => {
+    const state = createHealthState({ stateFile, eventsFile })
+    // L1/L2 均 healthy，作为「状态不该被 unsupported 拉低」的基线
+    state.markProbe('cognee', probeOk('L1'))
+    state.markProbe('cognee', probeOk('L2'))
+    const before = state.getStatus().providers.cognee.layers.L3
+    assert.equal(before.ok, '—', '基线：L3 未验证')
+
+    state.markL3('cognee', {
+      ok: '—',
+      code: 'unsupported',
+      layer: 'L3',
+      detail: '适配器未实现 verifyLastWrite',
+    })
+
+    const info = state.getStatus().providers.cognee
+    const after = info.layers.L3
+    assert.deepEqual(
+      { ok: after.ok, code: after.code, at: after.at, detail: after.detail },
+      { ok: before.ok, code: before.code, at: before.at, detail: before.detail },
+      'unsupported 无新信息，L3 四字段保持不变（仍 —）'
+    )
+    assert.equal(info.status, 'healthy', 'unsupported 不得把状态置 degraded（L1/L2 仍 healthy）')
+    assert.equal(info.lastError, null, 'unsupported 不得被写成「L3 回读失败」')
+
+    const events = await state.readEvents()
+    const unsupportedEvents = events.filter((e) => e.layer === 'L3' && e.code === 'unsupported')
+    assert.equal(unsupportedEvents.length, 1, '观测事件已记录（可追溯为何未验证）')
+    assert.ok(
+      unsupportedEvents[0].detail.includes('暂不支持 L3 回读'),
+      '事件 detail 说明此 provider 暂不支持 L3 回读'
+    )
+  })
+})

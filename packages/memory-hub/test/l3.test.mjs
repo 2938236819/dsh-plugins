@@ -290,7 +290,7 @@ test('未启用 provider 不记录 pending', () => {
   tracker.dispose()
 })
 
-test('adapter 无 verifyLastWrite → 记 ok:\'—\' code unsupported 的结果，不挂定时器', async () => {
+test('adapter 无 verifyLastWrite → 不挂定时器，L3 层保持 —（只记 unsupported 观测事件）', async () => {
   const mt = manualTimers()
   const state = createHealthState()
   const tracker = createL3Tracker({
@@ -304,9 +304,14 @@ test('adapter 无 verifyLastWrite → 记 ok:\'—\' code unsupported 的结果�
   assert.equal(mt.size, 0)
   await new Promise((resolve) => setTimeout(resolve, 0))
   const info = state.getStatus().providers.legacy
+  // unsupported = 「没有新信息」：不动层、不改状态，只记观测事件（markL3 早退）
   assert.equal(info.layers.L3.ok, '—')
-  assert.equal(info.layers.L3.code, 'unsupported')
-  assert.match(info.layers.L3.detail, /暂不支持 L3/)
+  assert.equal(info.layers.L3.code, null)
+  assert.equal(info.status, 'healthy')
+  assert.equal(info.lastError, null)
+  const l3Events = (await state.readEvents()).filter((e) => e.layer === 'L3' && e.code === 'unsupported')
+  assert.equal(l3Events.length, 1)
+  assert.match(l3Events[0].detail, /暂不支持 L3/)
   tracker.dispose()
 })
 
