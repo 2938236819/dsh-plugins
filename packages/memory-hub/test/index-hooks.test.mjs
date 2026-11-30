@@ -514,7 +514,7 @@ function createL3Stub() {
       factoryDeps = deps
       this.factoryDeps = deps
       this.stub = {
-        recordTurn: (text) => this.recorded.push(text),
+        recordTurn: (text, sessionId) => this.recorded.push([text, sessionId]),
         dispose: () => { this.disposeCount += 1 },
       }
       return this.stub
@@ -547,7 +547,7 @@ test('turn/end（completed）：累计 user 消息 → recordTurn 一次，dispo
   await ctx.emit('session/event', session, { type: 'user/message', data: { content: '记住  回读  指纹样本' } })
   await ctx.emit('session/event', session, { type: 'user/message', data: { content: '第二条消息' } })
   await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
-  assert.deepEqual(l3.recorded, ['记住  回读  指纹样本\n第二条消息'], '累计两条 user 消息合并回读')
+  assert.deepEqual(l3.recorded, [['记住  回读  指纹样本\n第二条消息', 'sess-l3-1']], '累计文本 + 产生指纹的会话 id 一并回读')
 
   // dispose 挂 ctx.effect
   for (const dispose of ctx._effects) dispose()
@@ -578,7 +578,7 @@ test('turn/end（reason 非 completed）不触发 recordTurn；下一轮 turn/st
   await ctx.emit('session/event', session, { type: 'turn/start' })
   await ctx.emit('session/event', session, { type: 'user/message', data: { content: '新一轮干净的消息' } })
   await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
-  assert.deepEqual(l3.recorded, ['新一轮干净的消息'])
+  assert.deepEqual(l3.recorded, [['新一轮干净的消息', 'sess-l3-2']])
 })
 
 test('user/message（source.kind 非 user）不累计；事件打炸不抛出', async () => {
@@ -600,7 +600,7 @@ test('user/message（source.kind 非 user）不累计；事件打炸不抛出', 
   await ctx.emit('session/event', session, { type: 'user/message', data: { content: '系统注入', source: { kind: 'system' } } })
   await ctx.emit('session/event', session, { type: 'user/message', data: { text: '真实用户消息指纹样例' } })
   await ctx.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
-  assert.deepEqual(l3.recorded, ['真实用户消息指纹样例'])
+  assert.deepEqual(l3.recorded, [['真实用户消息指纹样例', 'sess-l3-3']])
 
   // 坏事件形状不抛出
   const errors = await ctx.emit('session/event', {}, { type: 'turn/end', data: undefined })

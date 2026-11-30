@@ -456,10 +456,9 @@ export function createHealthState(opts = {}) {
 
   /**
    * M3-a：L3 回读结论。状态规则（在 L1/L2 判定之上，绝不覆盖 L1/L2 的 down）：
-   * - cognee：连续 miss≥2 ⇒ down（lastError 注明「L3 连续未检索到」）；单次 miss ⇒ degraded；
-   *   streak 只对 code==='miss' 计数——server/auth/unreachable/timeout 等服务故障类失败
-   *   当次 degraded 但 streak 不动（服务故障是 L1/L2 判定域，不混入写入丢失语义）；
-   * - tdai：任何 miss ⇒ degraded；
+   * - 任何 provider 的 L3 miss ⇒ degraded（spec §6.1 修订：不再有「2 连 miss ⇒ down」，
+   *   cognee 对近重复对话做内容去重，逐字指纹可能永远检索不到，down 只由 L1/L2 判定）；
+   * - server/auth/unreachable/timeout 等失败同样当次 degraded，streak 不动；
    * - confirmed ⇒（L1/L2 均 healthy 时）healthy，发 degraded→healthy 迁移事件；
    * - no-session / unsupported（ok:'—'）：照常记录层，不计 streak、不改变状态。
    * streak 内部计数，confirmed / no-session 清零；不持久化（重启后重新累计）。
@@ -514,22 +513,16 @@ export function createHealthState(opts = {}) {
         setStatus(record, 'healthy', probeDetailText(source), testedAt)
       }
     } else if (l1l2Status !== 'down') {
-      // streak 只数 miss（写入丢失信号）；server/auth/unreachable/timeout 等其它失败
-      // 是服务故障（L1/L2 判定域），当次 degraded 但 streak 不动。
+      // spec §6.1 修订（T6 实测）：cognee 对近重复对话做内容去重合并（"already indexed
+      // and will not be embedded again"），相似对话的逐字指纹可能永远检索不到，
+      // 「2 连 miss ⇒ down」会持续误报——down 只由 L1/L2 判定，L3 miss 一律 degraded。
+      // streak 仍对 miss 计数保留（观测口径），不再触发 down。
       const isMiss = code === 'miss'
-      const streak = isMiss ? (l3Streaks.get(record.id) ?? 0) + 1 : (l3Streaks.get(record.id) ?? 0)
-      if (isMiss) l3Streaks.set(record.id, streak)
-      if (isMiss && record.id !== 'tdai' && streak >= 2) {
-        record.lastError = `L3 连续未检索到（${streak} 次）: ${probeErrorText(source)}`
-        setStatus(record, 'down', record.lastError, testedAt)
-      } else if (isMiss) {
-        record.lastError = `L3 未检索到: ${probeErrorText(source)}`
-        setStatus(record, 'degraded', record.lastError, testedAt)
-      } else {
-        // 服务故障类失败：当次 degraded，保留原始错误，streak 不动。
-        record.lastError = `L3 回读失败: ${probeErrorText(source)}`
-        setStatus(record, 'degraded', record.lastError, testedAt)
-      }
+      if (isMiss) l3Streaks.set(record.id, (l3Streaks.get(record.id) ?? 0) + 1)
+      record.lastError = isMiss
+        ? `L3 未检索到: ${probeErrorText(source)}`
+        : `L3 回读失败: ${probeErrorText(source)}`
+      setStatus(record, 'degraded', record.lastError, testedAt)
     }
     queueStateWrite()
     return describeProvider(record)

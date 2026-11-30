@@ -321,8 +321,11 @@ export function apply(ctx, config = {}, options = {}) {
     if (event.data?.reason?.kind !== 'completed') return
     const text = Array.isArray(buffer) ? buffer.join('\n').trim() : ''
     if (!text) return
+    // spec §6.2 修订：回读限定在产生指纹的那个会话——并行会话的 turn 事件
+    // 会覆盖「最后活跃会话」，跨会话身份会让 tdai proxy 报 session not initialized。
+    const turnSessionId = session?.id ?? session?.sessionId
     try {
-      l3Tracker.recordTurn(text)
+      l3Tracker.recordTurn(text, typeof turnSessionId === 'string' ? turnSessionId : undefined)
     } catch {
       // L3 任何异常不得抛入主链路
     }

@@ -69,14 +69,14 @@ export function createL3Tracker({
   const pending = new Map()
   let disposed = false
 
-  /** 延迟到期后执行一次回读，并把结论交给 state.markL3。 */
-  async function verify(providerId, fingerprint) {
-    const result = await adapters?.[providerId]?.verifyLastWrite(fingerprint)
+  /** 延迟到期后执行一次回读，并把结论交给 state.markL3。sessionId 透传给适配器。 */
+  async function verify(providerId, fingerprint, sessionId) {
+    const result = await adapters?.[providerId]?.verifyLastWrite(fingerprint, sessionId)
     state.markL3(providerId, result ?? { ok: false, code: 'server', detail: 'L3 校验无结果', layer: 'L3' })
   }
 
   /** 单个 provider 的 pending 安排（含全部防御，绝不抛出）。 */
-  function schedule(providerId, fingerprint) {
+  function schedule(providerId, fingerprint, sessionId) {
     const delayMs = Number.isFinite(delays?.[providerId]) && delays[providerId] > 0
       ? delays[providerId]
       : DEFAULT_L3_DELAYS.tdai
@@ -100,7 +100,7 @@ export function createL3Tracker({
       pending.delete(providerId)
       void (async () => {
         try {
-          await verify(providerId, fingerprint)
+          await verify(providerId, fingerprint, sessionId)
         } catch (error) {
           try {
             state.markL3?.(providerId, {
@@ -115,14 +115,16 @@ export function createL3Tracker({
         }
       })()
     }, delayMs)
-    pending.set(providerId, { fingerprint, timer })
+    pending.set(providerId, { fingerprint, sessionId, timer })
   }
 
   /**
    * 记录本轮用户消息：对每个启用 provider 安排延迟回读。
+   * sessionId（产生指纹的那个会话）随 pending 存储并在到期时透传给适配器
+   * （spec §6.2 修订：tdai 回读限定本会话，杜绝跨会话身份污染）。
    * 指纹过短（<8 字符）直接忽略。整体不抛出。
    */
-  function recordTurn(text, _at = Date.now()) {
+  function recordTurn(text, sessionId, _at = Date.now()) {
     if (disposed) return
     try {
       const fingerprint = fingerprintOf(text)
@@ -130,7 +132,7 @@ export function createL3Tracker({
       const ids = typeof enabledProviders === 'function' ? enabledProviders() : []
       for (const providerId of Array.isArray(ids) ? ids : []) {
         try {
-          schedule(providerId, fingerprint)
+          schedule(providerId, fingerprint, typeof sessionId === 'string' && sessionId.trim() ? sessionId : undefined)
         } catch {
           // 单个 provider 安排失败不影响其它 provider
         }

@@ -391,18 +391,20 @@ export function createTdaiAdapter(opts = {}) {
 
   /**
    * L3：回读校验——本轮写入的指纹能否从会话记忆检索回来。
-   * 无会话身份 ⇒ no-session 短路（不发请求，与 probeMedium 同款）；
+   * 会话身份是显式参数（spec §6.2 修订：取产生指纹的那个会话，杜绝跨会话污染）：
+   * 缺失/空白 ⇒ no-session 短路（不发请求）；getter/conversationIdSpec 只服务 probeMedium。
    * 信封 code===0：data.messages[] 防御提取（content 字段或整个元素 JSON 序列化后
    * includes 指纹，保守双查）任一命中 ⇒ confirmed；成功检索但没搜到 ⇒ miss；
    * code!==0：detail 含 'session not initialized' ⇒ no-session；其它是 proxy 侧错误 ⇒ server。
    */
-  async function verifyLastWrite(fingerprint) {
+  async function verifyLastWrite(fingerprint, conversationId) {
     const startedAt = Date.now()
     const fp = normalizeText(fingerprint)
     if (!fp) return probeResult('miss', 'L3', '空指纹，跳过校验', startedAt)
 
-    const conversationId = currentConversationId()
-    if (!conversationId) {
+    const requestedConversationId =
+      typeof conversationId === 'string' ? conversationId.trim() : ''
+    if (!requestedConversationId) {
       return probeResult(
         'no-session',
         'L3',
@@ -420,7 +422,7 @@ export function createTdaiAdapter(opts = {}) {
           headers: {
             'content-type': 'application/json',
             'x-tdai-service-id': serviceId,
-            'x-conversation-id': conversationId,
+            'x-conversation-id': requestedConversationId,
           },
           body: JSON.stringify({ query: fp, limit: 3 }),
         },

@@ -611,14 +611,19 @@ test('markL3 confirmed：L1/L2 ok ⇒ healthy，L3 层更新为 ok:true', () => 
   assert.equal(info.lastError, null)
 })
 
-test('markL3：cognee 连续 miss≥2 ⇒ down（lastError 注明 L3 连续未检索到）', () => {
+test('markL3：cognee miss×2 ⇒ 仍 degraded（spec §6.1 修订：不再 2 连 miss ⇒ down）', () => {
+  // 实测依据（T6）：cognee 对近重复对话做内容去重合并（"already indexed and will not be
+  // embedded again"），相似对话的逐字指纹可能永远检索不到；down 只由 L1/L2 判定。
   const state = createHealthState()
   state.markL3('cognee', l3Miss())
   assert.equal(state.getStatus().providers.cognee.status, 'degraded', '单次 miss ⇒ degraded')
   state.markL3('cognee', l3Miss())
   const info = state.getStatus().providers.cognee
-  assert.equal(info.status, 'down')
-  assert.match(info.lastError, /L3 连续未检索到/)
+  assert.equal(info.status, 'degraded', 'miss 不再判 down')
+  assert.match(info.lastError, /L3 未检索到/)
+  state.markL3('cognee', l3Miss())
+  state.markL3('cognee', l3Miss())
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded', '任意多次 miss 都只是 degraded')
 })
 
 test('markL3：confirmed / no-session 清零 streak（miss → confirmed → miss 只 degraded）', () => {
@@ -669,14 +674,14 @@ test('markL3：L1/L2 down 时 L3 结果照常记录但不改变 down', () => {
   assert.equal(info.layers.L3.code, 'confirmed', '但 L3 结果照常记录')
   state.markL3('cognee', l3Miss())
   state.markL3('cognee', l3Miss())
-  assert.equal(state.getStatus().providers.cognee.status, 'down')
+  assert.equal(state.getStatus().providers.cognee.status, 'down', 'L3 miss 不改变 L1/L2 的 down')
 })
 
-test('markL3：down（L3 连续 miss）→ 后续 markProbe L1/L2 ok 以 L1/L2 结论覆盖回 healthy', () => {
+test('markL3：L3 只能到 degraded，markProbe L1/L2 结论正常覆盖回 healthy', () => {
   const state = createHealthState()
   state.markL3('cognee', l3Miss())
   state.markL3('cognee', l3Miss())
-  assert.equal(state.getStatus().providers.cognee.status, 'down')
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded')
   state.markProbe('cognee', probeOk('L1'))
   state.markProbe('cognee', probeOk('L2'))
   assert.equal(state.getStatus().providers.cognee.status, 'healthy', 'markProbe 以 L1/L2 结论覆盖')
@@ -721,7 +726,7 @@ test('markL3：server 失败×2（L1/L2 healthy）⇒ degraded 非 down，streak
   assert.equal(state.getStatus().providers.cognee.status, 'degraded', 'streak=1（非 3）⇒ degraded')
 })
 
-test('markL3：miss → server（streak 跨越其它失败仍累计）→ miss ⇒ down', () => {
+test('markL3：miss → server → miss ⇒ 仍 degraded（§6.1 修订：L3 不判 down；streak 只观测不触发）', () => {
   const state = createHealthState()
   state.markL3('cognee', l3Miss())
   assert.equal(state.getStatus().providers.cognee.status, 'degraded')
@@ -731,6 +736,6 @@ test('markL3：miss → server（streak 跨越其它失败仍累计）→ miss �
   assert.match(mid.lastError, /L3 回读失败/, 'lastError 保留服务故障原文语义')
   state.markL3('cognee', l3Miss())
   const info = state.getStatus().providers.cognee
-  assert.equal(info.status, 'down', 'streak 只数 miss：1(miss)+1(server 不计)+1(miss)=2 ⇒ down')
-  assert.match(info.lastError, /L3 连续未检索到/)
+  assert.equal(info.status, 'degraded', 'L3 任意 miss 序列都只 degraded（down 只由 L1/L2 判定）')
+  assert.match(info.lastError, /L3 未检索到/)
 })

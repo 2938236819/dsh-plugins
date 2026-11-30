@@ -87,16 +87,19 @@ test('recordTurn → 延迟 → verify 命中 → markL3 confirmed，状态 heal
   const tracker = createL3Tracker({
     state,
     adapters: {
-      cognee: { id: 'cognee', verifyLastWrite: async (fp) => (verified.push(fp), confirmed()) },
+      cognee: {
+        id: 'cognee',
+        verifyLastWrite: async (fp, sessionId) => (verified.push([fp, sessionId]), confirmed()),
+      },
     },
     timers: mt.timers,
     delays: { cognee: 50 },
     enabledProviders: () => ['cognee'],
   })
-  tracker.recordTurn('你好 世界 记忆回读测试')
+  tracker.recordTurn('你好 世界 记忆回读测试', 'sess-abc')
   assert.equal(mt.size, 1, '记录后挂一个 pending 定时器')
   await mt.fireAll()
-  assert.deepEqual(verified, ['你好 世界 记忆回读测试'])
+  assert.deepEqual(verified, [['你好 世界 记忆回读测试', 'sess-abc']], '指纹与会话身份一并交给 verifyLastWrite')
   const info = state.getStatus().providers.cognee
   assert.equal(info.layers.L3.code, 'confirmed')
   assert.equal(info.layers.L3.ok, true)
@@ -104,7 +107,7 @@ test('recordTurn → 延迟 → verify 命中 → markL3 confirmed，状态 heal
   tracker.dispose()
 })
 
-test('cognee 连续 miss≥2 ⇒ down；单次 miss ⇒ degraded；confirmed 后恢复 healthy', async () => {
+test('cognee miss×2 ⇒ 仍 degraded（§6.1 修订：去重实测，L3 不判 down）；confirmed 后恢复 healthy', async () => {
   const mt = manualTimers()
   const state = createHealthState()
   let result = miss()
@@ -121,8 +124,8 @@ test('cognee 连续 miss≥2 ⇒ down；单次 miss ⇒ degraded；confirmed 后
 
   tracker.recordTurn('第二条用户消息指纹样本二')
   await mt.fireAll()
-  assert.equal(state.getStatus().providers.cognee.status, 'down', '连续 2 次 miss ⇒ down')
-  assert.match(state.getStatus().providers.cognee.lastError, /L3 连续未检索到/)
+  assert.equal(state.getStatus().providers.cognee.status, 'degraded', 'miss 不判 down（cognee 对近重复对话去重，指纹可能永远检索不到）')
+  assert.match(state.getStatus().providers.cognee.lastError, /L3 未检索到/)
 
   result = confirmed()
   tracker.recordTurn('第三条用户消息指纹样本三')
@@ -314,20 +317,20 @@ test('不同 provider 各自独立 pending（同轮各挂一个）', async () =>
   const tracker = createL3Tracker({
     state,
     adapters: {
-      cognee: { id: 'cognee', verifyLastWrite: async (fp) => (verified.push(`cognee:${fp}`), confirmed()) },
-      tdai: { id: 'tdai', verifyLastWrite: async (fp) => (verified.push(`tdai:${fp}`), confirmed()) },
+      cognee: { id: 'cognee', verifyLastWrite: async (fp, sid) => (verified.push(`cognee:${fp}:${sid}`), confirmed()) },
+      tdai: { id: 'tdai', verifyLastWrite: async (fp, sid) => (verified.push(`tdai:${fp}:${sid}`), confirmed()) },
     },
     timers: mt.timers,
     delays: { cognee: 10, tdai: 20 },
     enabledProviders: () => ['cognee', 'tdai'],
   })
-  tracker.recordTurn('两个 provider 各自回读的指纹')
+  tracker.recordTurn('两个 provider 各自回读的指纹', 'sess-9')
   assert.equal(mt.size, 2)
   await mt.fireAll()
   assert.deepEqual(verified.sort(), [
-    'cognee:两个 provider 各自回读的指纹',
-    'tdai:两个 provider 各自回读的指纹',
-  ])
+    'cognee:两个 provider 各自回读的指纹:sess-9',
+    'tdai:两个 provider 各自回读的指纹:sess-9',
+  ], '同一 sessionId 传给每个 provider')
   tracker.dispose()
 })
 
@@ -343,4 +346,26 @@ test('recordTurn 整体不抛出：state/adapters 打炸也不影响调用方', 
   assert.doesNotThrow(() => tracker.recordTurn('state 打炸也不抛出的指纹样例'))
   tracker.dispose()
   assert.doesNotThrow(() => tracker.dispose(), 'dispose 幂等')
+})
+
+test('recordTurn 未带会话 id ⇒ verifyLastWrite 收到空会话身份（由适配器走 no-session 短路）', async () => {
+  const mt = manualTimers()
+  const state = createHealthState()
+  const seen = []
+  const tracker = createL3Tracker({
+    state,
+    adapters: {
+      tdai: { id: 'tdai', verifyLastWrite: async (fp, sid) => (seen.push(sid), { ok: false, code: 'no-session', layer: 'L3', detail: '暂无活跃会话身份' }) },
+    },
+    timers: mt.timers,
+    delays: { tdai: 10 },
+    enabledProviders: () => ['tdai'],
+  })
+  tracker.recordTurn('没有会话身份的回读指纹样例')
+  await mt.fireAll()
+  assert.deepEqual(seen, [undefined], '未传 sessionId 透传 undefined')
+  const info = state.getStatus().providers.tdai
+  assert.equal(info.layers.L3.ok, '—')
+  assert.equal(info.status, 'healthy')
+  tracker.dispose()
 })

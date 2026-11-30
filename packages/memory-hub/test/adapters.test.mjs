@@ -537,7 +537,7 @@ test('tdai L3: conversation/search code===0 messages content 命中 ⇒ confirme
   const srv = await startMockServer((req, res, h) =>
     h.sendJson(res, 200, { code: 0, message: 'ok', data: { messages: [{ role: 'user', content: '记忆里写着 hello world 没错' }] } }))
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.layer, 'L3')
     assert.equal(r.code, 'confirmed')
     assert.equal(r.ok, true)
@@ -556,7 +556,7 @@ test('tdai L3: 防御提取——元素无 content 字段时 JSON 序列化后 i
   const srv = await startMockServer((req, res, h) =>
     h.sendJson(res, 200, { code: 0, data: { messages: [{ role: 'memo', payload: { text: 'note: hello world end' } }] } }))
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.code, 'confirmed')
   } finally {
     await srv.close()
@@ -566,7 +566,7 @@ test('tdai L3: 防御提取——元素无 content 字段时 JSON 序列化后 i
 test('tdai L3: code===0 但 messages 空 / 无命中 ⇒ miss', async () => {
   const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, data: { messages: [] } }))
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.code, 'miss')
     assert.equal(r.ok, false)
     assert.equal(r.layer, 'L3')
@@ -579,7 +579,7 @@ test('tdai L3: code!==0 且 detail 含 session not initialized ⇒ no-session（
   const srv = await startMockServer((req, res, h) =>
     h.sendJson(res, 200, { code: 40901, message: 'session not initialized' }))
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.code, 'no-session')
     assert.equal(r.ok, false)
     assert.equal(r.layer, 'L3')
@@ -591,7 +591,7 @@ test('tdai L3: code!==0 且 detail 含 session not initialized ⇒ no-session（
 test('tdai L3: code!==0 其它 ⇒ server（proxy 侧错误不算 miss）', async () => {
   const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 5, message: 'bridge busy' }))
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.code, 'server')
     assert.equal(r.ok, false)
     assert.ok(r.detail.includes('bridge busy'))
@@ -600,19 +600,24 @@ test('tdai L3: code!==0 其它 ⇒ server（proxy 侧错误不算 miss）', asyn
   }
 })
 
-test('tdai L3: 无会话身份 ⇒ no-session 且不发请求（与 probeMedium 同款短路）', async () => {
+test('tdai L3: 会话身份为显式参数——缺失/空白 ⇒ no-session 且不发请求（§6.2 修订：取产生指纹的那个会话）', async () => {
   const srv = await startMockServer((req, res, h) => h.sendJson(res, 200, { code: 0, data: {} }))
   try {
-    let id = null
-    const adapter = createTdaiAdapter(tdaiOpts(srv.url, { conversationId: () => id }))
-    const r = await adapter.verifyLastWrite('hello world')
-    assert.equal(r.code, 'no-session')
-    assert.equal(r.ok, false)
-    assert.equal(r.layer, 'L3')
+    // getter 返回别的会话也不再看——身份只来自调用方第二参
+    const adapter = createTdaiAdapter(tdaiOpts(srv.url, { conversationId: () => 'stale-conv' }))
+    const r0 = await adapter.verifyLastWrite('hello world')
+    assert.equal(r0.code, 'no-session', '未传 conversationId ⇒ no-session')
+    assert.equal(r0.ok, false)
+    assert.equal(r0.layer, 'L3')
+    assert.equal(srv.requests.length, 0, '无身份不发请求')
+
+    const rBlank = await adapter.verifyLastWrite('hello world', '   ')
+    assert.equal(rBlank.code, 'no-session', '空白会话身份同样短路')
     assert.equal(srv.requests.length, 0)
-    id = 'conv-live'
-    const r2 = await adapter.verifyLastWrite('hello world')
-    assert.equal(r2.code, 'miss', '身份出现后正常发请求（code 0 无命中）')
+
+    const r2 = await adapter.verifyLastWrite('hello world', 'conv-live')
+    assert.equal(r2.code, 'miss', '显式身份正常发请求（code 0 无命中）')
+    assert.equal(srv.requests[0].headers['x-conversation-id'], 'conv-live', '头带调用方给的会话身份')
     assert.equal(srv.requests[0].headers['x-conversation-id'], 'conv-live')
   } finally {
     await srv.close()
@@ -625,12 +630,12 @@ test('tdai L3: 信封无效 ⇒ server；拒连 ⇒ unreachable', async () => {
     res.end('{broken')
   })
   try {
-    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world')
+    const r = await createTdaiAdapter(tdaiOpts(srv.url)).verifyLastWrite('hello world', 'conv-9')
     assert.equal(r.code, 'server')
   } finally {
     await srv.close()
   }
   const port = await getClosedPort()
-  const r2 = await createTdaiAdapter(tdaiOpts(`http://127.0.0.1:${port}`)).verifyLastWrite('hello world')
+  const r2 = await createTdaiAdapter(tdaiOpts(`http://127.0.0.1:${port}`)).verifyLastWrite('hello world', 'conv-9')
   assert.equal(r2.code, 'unreachable')
 })
